@@ -4,15 +4,15 @@
 **Module:** `scheduler-core`  
 **Language:** Java 17  
 **Packages:** `com.hospitalscheduler.model`, `com.hospitalscheduler.optimization`  
-**Scope:** Initial shared core API
+**Scope:** Shared domain model and optimization API
 
 ## 1. Purpose and scope
 
-This document specifies the common data types and interfaces used by the Hospital Scheduler's scheduling and optimization components. It sets a stable integration boundary between the hospital domain model, fitness evaluation, optimization algorithms, persistence, and presentation layers.
+This document specifies the common data types and interfaces used by the Hospital Scheduler's scheduling and optimization components. It defines a common integration boundary between the hospital domain model, fitness evaluation, optimization algorithms, persistence, and presentation layers.
 
 All algorithms work on the same problem representation, produce the same schedule representation, and expose results through the same optimization contract. This makes integration consistent and algorithm comparisons meaningful, without coupling the core to JavaFX or PostgreSQL.
 
-This document describes the **initial implemented API**. Future extensions are listed separately and must not be assumed to be available.
+This specification describes the implemented core API and its technical contracts. Interfaces for external components describe integration requirements rather than completed application features.
 
 ## 2. Architectural boundaries
 
@@ -65,7 +65,8 @@ Validation in the domain model is partial. In the current implementation:
 - `TimeSlot` enforces non-null endpoints and `start < end`.
 - `Schedule` rejects duplicate request IDs.
 - `Patient`, `Room`, `Doctor`, and `AppointmentRequest` do not validate their fields. For example, a null patient or specialty, a zero or negative duration, or any urgency value is accepted. Passing a null list or set to these constructors fails with a `NullPointerException` from the defensive copy, not from an explicit check.
-  Full scheduling feasibility therefore requires additional checks, which belong to the fitness evaluator. In particular, an appointment may need verification against doctor specialty and availability, patient availability, room equipment, and simultaneous resource assignments. These concerns must not be conflated with schedule completeness.
+
+Structural validation of an optimization problem is performed separately by `OptimizationProblemValidator`. Scheduling feasibility requires additional checks, which belong to the fitness evaluator. In particular, an appointment may need verification against doctor specialty and availability, patient availability, room equipment, and simultaneous resource assignments. These concerns must not be conflated with schedule completeness.
 
 ## 4. Optimization problem
 
@@ -77,7 +78,7 @@ OptimizationProblem problem = new OptimizationProblem(
     rooms,
     requests
 );
- 
+
 List<Doctor> doctors = problem.getDoctors();
 List<Room> rooms = problem.getRooms();
 List<AppointmentRequest> requests = problem.getRequests();
@@ -104,7 +105,7 @@ A production fitness implementation evaluates the same scheduling constraints fo
 
 ```java
 FitnessBreakdown score = new FitnessBreakdown(hardViolations, softCost);
- 
+
 int violations = score.hardViolations();
 double cost = score.softCost();
 boolean improved = score.isBetterThan(previousScore);
@@ -114,13 +115,19 @@ boolean improved = score.isBetterThan(previousScore);
 
 - `hardViolations`: nonnegative number of hard-constraint violations.
 - `softCost`: finite, nonnegative soft-constraint cost.
-  Invalid values throw `IllegalArgumentException`. `isBetterThan` also throws `IllegalArgumentException` when given null.
+- `violationDetails`: immutable `List<FitnessBreakdown.ViolationDetail>`; each detail contains `String constraintId`, positive `int count`, and an immutable `Set<Long> requestIds` identifying affected requests. Constraint IDs must be non-null and nonblank; collections and their elements must be non-null.
+
+Invalid numeric values, blank constraint IDs and inconsistent diagnostic totals throw `IllegalArgumentException`. Null diagnostic fields/elements throw `NullPointerException`. `isBetterThan` throws `IllegalArgumentException` when given null.
 
 **Comparison is lexicographic and minimized:**
 
 1. A candidate with fewer hard violations is always preferred.
 2. If hard violations are equal, the candidate with the lower soft cost is preferred.
    Consequently, a reduction in soft cost never compensates for an increase in hard violations. Implementations must use this common ordering when reporting or selecting their best candidate.
+
+The canonical constructor is `FitnessBreakdown(int hardViolations, double softCost, List<ViolationDetail> violationDetails)`. The two-argument constructor remains available and supplies an empty list. Empty details mean diagnostics were not supplied; nonempty details must account for the entire hard total. Counts are summed using `long` to avoid integer overflow. Diagnostics do not participate in `isBetterThan`; record equality includes them.
+
+Constraint identifiers, counting conventions, and grouping of affected request IDs are defined by the evaluator, not by `FitnessBreakdown`. The current representation exposes the aggregate soft cost; it does not define individual raw or weighted soft-cost terms or scalar-energy encoding.
 
 ### 5.3 Completeness is a separate concern
 
@@ -139,7 +146,7 @@ This structural property does **not** imply that doctor, patient, room, specialt
 ```java
 public interface Optimizer {
     String getName();
- 
+
     OptimizationResult optimize(
         OptimizationRequest request,
         ProgressListener listener
@@ -153,17 +160,27 @@ Each optimization algorithm implements `Optimizer`, accepts the common request, 
 
 ```java
 public record OptimizationParameters(long seed, int maxIterations) { }
- 
+
 public record OptimizationRequest(
     OptimizationProblem problem,
     OptimizationParameters parameters,
-    Optional<Schedule> initialSchedule
+    FitnessEvaluator fitnessEvaluator,
+    Schedule initialSchedule,
+    Set<Long> lockedRequestIds,
+    StoppingPolicy stoppingPolicy,
+    RunControl runControl
 ) { }
 ```
 
-The seed supports reproducible stochastic runs when an algorithm uses randomness. `maxIterations` must be nonnegative. Required request fields must be non-null.
+The seed supports reproducible stochastic runs when an algorithm uses randomness. `maxIterations` must be nonnegative and must equal `stoppingPolicy.maxIterations()`. Every component is required and non-null. Locks are defensively copied, reject null elements, and must name requests in the problem and initial schedule.
 
-Existing callers can still use `new OptimizationRequest(problem, parameters)`, which supplies an empty optional. Callers with a starting schedule can use `new OptimizationRequest(problem, parameters, schedule)`. The fake optimizer requires a starting schedule that covers exactly the problem's requests.
+The constructor delegates structural validation to `OptimizationProblemValidator.validate(problem)` and schedule coverage validation to `ScheduleCompletenessValidator.isComplete(problem, initialSchedule)`. The initial schedule must contain exactly all problem request IDs, with no extras. Completeness does not establish feasibility; initial hard violations are allowed. The caller must supply a complete starting schedule, either from existing assignments or from a separate construction mechanism.
+
+The evaluator configuration must remain fixed throughout execution. Each execution must receive a fresh, dedicated `RunControl`, constructed at run start before method-specific initialization; its timer starts at construction. The API does not detect control reuse or freeze mutable evaluator internals. The listener remains an argument to `Optimizer.optimize`.
+
+Callers supply all seven components explicitly.
+
+`StoppingPolicy` retains its time/iteration/stagnation checks, including precedence: time, iterations, then stagnation. Its `StopReason` enum also represents natural termination and cancellation: `COMPLETED`, `LOCAL_OPTIMUM`, `EXHAUSTIVE_SEARCH`, `CANCELLED`, and `INTERRUPTED`. Only the original three limit reasons are returned by `stopReason(...)`; optimizers supply the others. `EXHAUSTIVE_SEARCH` means a correctly completed certifying exact search, including branch-and-bound that safely prunes branches rather than enumerating every assignment.
 
 ### 6.3 Progress notification
 
@@ -173,7 +190,7 @@ public record OptimizationProgress(
     FitnessBreakdown bestFitness,
     Optional<RunDetails> runDetails
 ) { }
- 
+
 @FunctionalInterface
 public interface ProgressListener {
     void onProgress(OptimizationProgress progress);
@@ -193,22 +210,45 @@ public record OptimizationResult(
     Schedule bestSchedule,
     FitnessBreakdown bestFitness,
     List<FitnessBreakdown> history,
-    String status
+    OptimizationStatus status,
+    StoppingPolicy.StopReason stopReason,
+    int completedIterations,
+    long evaluationCount,
+    Duration activeElapsed,
+    Duration wallElapsed
 ) { }
 ```
 
-The result carries the best schedule, its fitness, a history of fitness values, and an execution status. Required fields must be non-null, and the history list is defensively copied. The current status representation is a **`String`**, not an enum; no status vocabulary is standardized by this initial contract.
+All reference fields are required. History is defensively copied, including rejection of null elements. Counts and durations must be nonnegative, with active time no greater than wall time.
 
-Tracker results contain one best-fitness history entry per emitted event. The history starts with the initial fitness and changes only on strict improvement under `FitnessBreakdown.isBetterThan`. Equal scores retain the earlier schedule. At zero budget, the supplied initial schedule is returned after its baseline evaluation.
+Solution status and termination reason are independent:
+
+| `OptimizationStatus` | Required best fitness | Meaning |
+| --- | --- | --- |
+| `FEASIBLE` | Zero hard violations | A feasible retained best; no global optimality claim |
+| `NO_FEASIBLE_SOLUTION_FOUND` | Positive hard violations | No feasible solution found; no infeasibility proof |
+| `OPTIMAL` | Zero hard violations | Completed certifying exact search proved optimality |
+| `INFEASIBLE` | Positive hard violations | Completed certifying exact search proved no feasible solution exists |
+
+The last two statuses require `EXHAUSTIVE_SEARCH`. For example, `FEASIBLE` with `TIME_LIMIT` is valid; `OPTIMAL` with `TIME_LIMIT` is rejected. Proof is an assertion made by a correctly implemented exact algorithm: the result constructor checks status/fitness/reason consistency but cannot verify the search proof. Heuristics must never emit proof statuses. An infeasibility result retains the global best candidate without claiming that its hard violations were minimized.
+
+Tracker results contain one best-fitness history entry per emitted event. The history starts with the initial fitness; its recorded best value improves only on strict improvement under `FitnessBreakdown.isBetterThan`, and repeated values are allowed. Equal scores retain the earlier schedule. At zero budget, the supplied initial schedule is returned after its baseline evaluation.
+
+`OptimizationRunTracker.bestFitness()` exposes the retained score for status selection. `finish(OptimizationStatus, StoppingPolicy.StopReason)` publishes any pending partial-iteration progress and builds the result using the retained global best, completed-iteration count, evaluation count, and control times. Active time is read before wall time, so a progressing clock preserves their ordering. Times are elapsed since control construction, sampled at finish after final synchronous progress delivery; paused checkpoint waits count only toward wall time.
 
 ### 6.5 Integration example
 
 ```java
 OptimizationRequest request = new OptimizationRequest(
     problem,
-    new OptimizationParameters(42L, 1000)
+    new OptimizationParameters(42L, 1000),
+    evaluator,          // Shared evaluator with fixed configuration
+    initialSchedule,    // Complete, possibly with hard violations
+    Set.of(),           // Locked request IDs
+    new StoppingPolicy(1000, Optional.empty(), OptionalInt.empty()),
+    new RunControl()    // Fresh control for this execution
 );
- 
+
 OptimizationResult result = optimizer.optimize(
     request,
     progress -> System.out.println(
@@ -216,24 +256,33 @@ OptimizationResult result = optimizer.optimize(
             + ": " + progress.bestFitness()
     )
 );
- 
+
 Schedule bestSchedule = result.bestSchedule();
 FitnessBreakdown bestFitness = result.bestFitness();
 ```
 
-Here `optimizer` denotes any concrete implementation of `Optimizer`. The example does not imply that all production algorithms are already implemented.
+In this example, `optimizer` is a concrete implementation of `Optimizer` and `evaluator` is a `FitnessEvaluator` instance.
 
 ### 6.6 Canonical schedule serialization
 
 `CanonicalScheduleSerializer.serialize(schedule)` writes one assignment per line, sorted numerically by request ID. Fields are `requestId,doctorId,roomId,start,end`. Dates use `ISO_LOCAL_DATE_TIME`, without an added time zone. Lines are joined with LF, with no header or trailing newline. An empty schedule yields an empty string. Execution metadata is excluded. Compare the strings or hash their UTF-8 bytes when verifying fixed-quota reproducibility.
 
-### 6.7 Open decisions before API v1 freeze
+### 6.7 Lifecycle control and schedule moves
 
-- Review how the shared request carries the fitness evaluator or configuration, stopping policy, run control, and locked request IDs. The listener still enters through `Optimizer.optimize`.
-- Agree on structured result statuses and stop reasons, and result fields for iteration and evaluation counts plus active and wall time.
-- Agree on per-constraint violation details with the fitness implementation. Progress currently exposes the aggregate hard violation count.
-- Confirm how production algorithms provide or construct a complete starting schedule and wire the tracker and controls into their loops. Coordinate JavaFX dispatch and update cadence with the app module.
-- Review consumers of the two expanded records, especially serialization and reflection, before freezing their shapes.
+`RunControl` coordinates cooperative pause, resume and cancellation. The worker calls `checkpoint()` to check cancellation and wait if a pause has been requested. A checkpoint returns `false` on cancellation and `true` when execution may continue. Interrupted waits propagate `InterruptedException`. Timing uses a monotonic clock, which can be injected for deterministic tests. Wall time includes paused waits; active time excludes them.
+
+`MoveDescriptor` defines four immutable schedule operations:
+
+| Move | Effect |
+| --- | --- |
+| `MoveAppointment` | Change the start time while preserving the doctor, room and request duration |
+| `SwapAppointments` | Exchange two appointment start times while preserving their resources and durations |
+| `ChangeDoctor` | Change the assigned doctor |
+| `ChangeRoom` | Change the assigned room |
+
+`applyTo(schedule, problem, lockedRequestIds)` returns a new schedule without modifying the original. Moves that affect locked request IDs are rejected, including swaps involving either locked request. Moves do not guarantee feasibility; the fitness evaluator assesses the resulting schedule.
+
+All candidates must preserve completeness and the original doctor, room, start and end of each locked assignment. The test optimizer validates these properties before scoring candidates. The tracker does not validate candidates; implementations must enforce the contract when constructing schedules, applying moves or repairing candidates.
 
 ## 7. Cross-component integration requirements
 
@@ -241,17 +290,18 @@ Here `optimizer` denotes any concrete implementation of `Optimizer`. The example
 2. **Single algorithm API:** Every optimization implementation conforms to `Optimizer`.
 3. **Consistent evaluation:** Comparable algorithm runs use the same fitness implementation, constraint definitions, and comparison rule.
 4. **Dependency direction:** The core remains independent of JavaFX and PostgreSQL; adapters translate data at integration boundaries.
-5. **Stable public signatures:** Changes to shared constructors, interfaces, and records require review and matching updates to tests and this document.
-6. **Reproducibility:** Stochastic algorithms should honor the supplied seed where applicable; experimental comparisons must record the relevant parameters.
-7. **Correct claims:** A heuristic result must not be described as proven globally optimal, or as proof of infeasibility, without an appropriate exact-method justification.
+5. **Reproducibility:** Stochastic algorithms should honor the supplied seed where applicable; experimental comparisons must record the relevant parameters.
+6. **Correct claims:** A heuristic result must not be described as proven globally optimal, or as proof of infeasibility, without an appropriate exact-method justification.
+
 ## 8. Verification
 
-The core includes JUnit tests for domain behavior, schedule completeness, fitness ordering, lifecycle control, and canonical serialization. A test-only `FakeOptimizer` uses predetermined candidate batches and injected fitness to exercise the optimizer interface, stopping policy, best tracking, and progress callback.
+The core includes JUnit tests for domain behavior, request validation, result invariants, schedule completeness, fitness diagnostics/ordering, lifecycle control, and canonical serialization. A test-only `FakeOptimizer(List<List<Schedule>> batches)` obtains evaluator, policy, control and locks from the request and uses predetermined candidates to exercise integration. It never certifies optimality or infeasibility. The fake detects thread interruption at stopping checkpoints, including interruption during paused waits, and preserves the interrupt flag when returning `INTERRUPTED`. Cooperative cancellation reports `CANCELLED`. Interruption is cooperative: an evaluation already running must return before the next checkpoint can detect it.
 
 From the repository root on Windows:
 
 ```powershell
-.\mvnw.cmd -pl scheduler-core -am clean test
+.\mvnw.cmd -o -pl scheduler-core -am test
+.\mvnw.cmd -o test
 ```
 
-A successful build verifies the compiled core and its current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.
+Run using Java 17. The `-o` flag enables offline Maven execution and requires dependencies to be available in the local cache; omit it if dependencies must be resolved. A successful build verifies the compiled modules and their current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.

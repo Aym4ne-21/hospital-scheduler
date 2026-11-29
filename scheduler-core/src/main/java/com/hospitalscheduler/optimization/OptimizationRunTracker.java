@@ -66,12 +66,20 @@ public final class OptimizationRunTracker {
         return lastImprovementIteration;
     }
 
-    public OptimizationResult finish(String status) {
+    public FitnessBreakdown bestFitness() {
+        return bestFitness;
+    }
+
+    public OptimizationResult finish(OptimizationStatus status, StoppingPolicy.StopReason stopReason) {
         Objects.requireNonNull(status);
+        Objects.requireNonNull(stopReason);
         if (evaluationCount != publishedEvaluationCount) {
             publishProgress();
         }
-        return new OptimizationResult(bestSchedule, bestFitness, history, status);
+        var activeElapsed = control.activeTime();
+        var wallElapsed = control.wallTime();
+        return new OptimizationResult(bestSchedule, bestFitness, history, status, stopReason,
+                completedIterations, evaluationCount, activeElapsed, wallElapsed);
     }
 
     private void publishProgress() {

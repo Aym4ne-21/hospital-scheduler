@@ -14,7 +14,13 @@ public record StoppingPolicy(
     public enum StopReason {
         TIME_LIMIT,
         ITERATION_LIMIT,
-        STAGNATION_LIMIT
+        STAGNATION_LIMIT,
+        COMPLETED,
+        LOCAL_OPTIMUM,
+        /** A completed certifying exact search, including correctly completed branch-and-bound. */
+        EXHAUSTIVE_SEARCH,
+        CANCELLED,
+        INTERRUPTED
     }
 
     public StoppingPolicy {
