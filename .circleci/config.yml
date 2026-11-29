@@ -1,0 +1,19 @@
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/openjdk:17.0
+    steps:
+      - checkout
+      - run:
+          name: Display Java version
+          command: java -version
+      - run:
+          name: Compile all modules and run unit tests
+          command: sh ./mvnw --batch-mode --no-transfer-progress clean test
+
+workflows:
+  continuous-integration:
+    jobs:
+      - build-and-test
