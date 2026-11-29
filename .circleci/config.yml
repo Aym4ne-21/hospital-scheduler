@@ -67,7 +67,7 @@ commands:
       - run:
           name: Require integrated persistence profile and compatible image
           command: |
-            python3 - <<'PY'
+            python3 - \<<'PY'
             import os
             import xml.etree.ElementTree as ET
 
@@ -98,7 +98,7 @@ commands:
       - run:
           name: Require every expected integration suite to pass without skips
           command: |
-            python3 - <<'PY'
+            python3 - \<<'PY'
             from pathlib import Path
             import xml.etree.ElementTree as ET
 
