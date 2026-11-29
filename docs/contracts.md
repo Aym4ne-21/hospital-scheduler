@@ -156,18 +156,22 @@ public record OptimizationParameters(long seed, int maxIterations) { }
  
 public record OptimizationRequest(
     OptimizationProblem problem,
-    OptimizationParameters parameters
+    OptimizationParameters parameters,
+    Optional<Schedule> initialSchedule
 ) { }
 ```
 
 The seed supports reproducible stochastic runs when an algorithm uses randomness. `maxIterations` must be nonnegative. Required request fields must be non-null.
+
+Existing callers can still use `new OptimizationRequest(problem, parameters)`, which supplies an empty optional. Callers with a starting schedule can use `new OptimizationRequest(problem, parameters, schedule)`. The fake optimizer requires a starting schedule that covers exactly the problem's requests.
 
 ### 6.3 Progress notification
 
 ```java
 public record OptimizationProgress(
     int iteration,
-    FitnessBreakdown bestFitness
+    FitnessBreakdown bestFitness,
+    Optional<RunDetails> runDetails
 ) { }
  
 @FunctionalInterface
@@ -177,6 +181,10 @@ public interface ProgressListener {
 ```
 
 The iteration number must be nonnegative and the reported fitness must be non-null. Progress is communicated through a callback, so the presentation layer can observe an algorithm without introducing JavaFX dependencies into the core. Any required UI-thread dispatching is the responsibility of the UI integration layer.
+
+The two-argument progress constructor remains available and leaves `runDetails` empty. Events from `OptimizationRunTracker` include a stable run ID, evaluation count, active elapsed time from `RunControl`, and an immutable best-schedule snapshot. The `hardViolations()` accessor returns the total from `bestFitness`.
+
+The tracker emits synchronously on the optimizer thread at iteration zero and after each completed iteration. The initial scoring call counts as one evaluation, including when the run has zero budget. Each later scoring call adds one evaluation, and only a completed iteration advances the iteration count. A stop during a partially evaluated iteration adds a final event at the same completed-iteration count with the latest evaluation count and best schedule. Active elapsed time excludes paused checkpoint waits.
 
 ### 6.4 Result type
 
@@ -190,6 +198,8 @@ public record OptimizationResult(
 ```
 
 The result carries the best schedule, its fitness, a history of fitness values, and an execution status. Required fields must be non-null, and the history list is defensively copied. The current status representation is a **`String`**, not an enum; no status vocabulary is standardized by this initial contract.
+
+Tracker results contain one best-fitness history entry per emitted event. The history starts with the initial fitness and changes only on strict improvement under `FitnessBreakdown.isBetterThan`. Equal scores retain the earlier schedule. At zero budget, the supplied initial schedule is returned after its baseline evaluation.
 
 ### 6.5 Integration example
 
@@ -213,6 +223,18 @@ FitnessBreakdown bestFitness = result.bestFitness();
 
 Here `optimizer` denotes any concrete implementation of `Optimizer`. The example does not imply that all production algorithms are already implemented.
 
+### 6.6 Canonical schedule serialization
+
+`CanonicalScheduleSerializer.serialize(schedule)` writes one assignment per line, sorted numerically by request ID. Fields are `requestId,doctorId,roomId,start,end`. Dates use `ISO_LOCAL_DATE_TIME`, without an added time zone. Lines are joined with LF, with no header or trailing newline. An empty schedule yields an empty string. Execution metadata is excluded. Compare the strings or hash their UTF-8 bytes when verifying fixed-quota reproducibility.
+
+### 6.7 Open decisions before API v1 freeze
+
+- Review how the shared request carries the fitness evaluator or configuration, stopping policy, run control, and locked request IDs. The listener still enters through `Optimizer.optimize`.
+- Agree on structured result statuses and stop reasons, and result fields for iteration and evaluation counts plus active and wall time.
+- Agree on per-constraint violation details with the fitness implementation. Progress currently exposes the aggregate hard violation count.
+- Confirm how production algorithms provide or construct a complete starting schedule and wire the tracker and controls into their loops. Coordinate JavaFX dispatch and update cadence with the app module.
+- Review consumers of the two expanded records, especially serialization and reflection, before freezing their shapes.
+
 ## 7. Cross-component integration requirements
 
 1. **Single model:** All components exchange the shared domain types rather than maintaining incompatible copies of schedules or requests.
@@ -224,7 +246,7 @@ Here `optimizer` denotes any concrete implementation of `Optimizer`. The example
 7. **Correct claims:** A heuristic result must not be described as proven globally optimal, or as proof of infeasibility, without an appropriate exact-method justification.
 ## 8. Verification
 
-The core includes JUnit tests for domain behavior, schedule completeness, fitness-value rules, and optimizer-contract integration. A test-only `FakeOptimizer` exercises the interface and progress callback. Its synthetic empty schedule and zero fitness are **not** a production solution to a nonempty scheduling problem.
+The core includes JUnit tests for domain behavior, schedule completeness, fitness ordering, lifecycle control, and canonical serialization. A test-only `FakeOptimizer` uses predetermined candidate batches and injected fitness to exercise the optimizer interface, stopping policy, best tracking, and progress callback.
 
 From the repository root on Windows:
 
