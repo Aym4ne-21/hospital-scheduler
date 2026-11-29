@@ -323,6 +323,38 @@ public class HardConstraintsTest {
         assertEquals(1, breakdown.hardViolations());
     }
 
+    // Verifies that a doctor collision is correctly recorded with its constraint ID, count, and affected request IDs.
+    @Test
+    void populatesViolationDetailsWithConstraintIdCountAndAffectedRequestIds() {
+        AppointmentRequest req1 = new AppointmentRequest(
+                1L, patient1, "Cardiology", 30, 2,
+                List.of(slot(8, 0, 12, 0)), Set.of("ECG")
+        );
+        AppointmentRequest req2 = new AppointmentRequest(
+                2L, patient2, "Cardiology", 30, 1,
+                List.of(slot(8, 0, 12, 0)), Set.of("ECG")
+        );
+        OptimizationProblem problem = new OptimizationProblem(
+                List.of(cardioDoctor1),
+                List.of(fullRoom1, basicRoom2),
+                List.of(req1, req2)
+        );
+        Schedule schedule = new Schedule(List.of(
+                new Appointment(req1, cardioDoctor1, fullRoom1, slot(8, 0, 8, 30)),
+                new Appointment(req2, cardioDoctor1, basicRoom2, slot(8, 15, 8, 45))
+        ));
+
+        FitnessBreakdown breakdown = evaluator.evaluate(problem, schedule);
+
+        assertEquals(1, breakdown.hardViolations());
+        assertEquals(1, breakdown.violationDetails().size());
+
+        FitnessBreakdown.ViolationDetail detail = breakdown.violationDetails().get(0);
+        assertEquals(DefaultFitnessEvaluator.DOCTOR_COLLISION, detail.constraintId());
+        assertEquals(1, detail.count());
+        assertEquals(Set.of(1L, 2L), detail.requestIds());
+    }
+
     private static TimeSlot slot(int startHour, int startMinute, int endHour, int endMinute) {
         return new TimeSlot(
                 MONDAY.withHour(startHour).withMinute(startMinute),

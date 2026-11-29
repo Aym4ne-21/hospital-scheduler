@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SoftCostsTest {
 
@@ -197,6 +198,31 @@ class SoftCostsTest {
 
         assertEquals(0, breakdown.hardViolations());
         assertEquals(26.0, breakdown.softCost(), EPSILON);
+    }
+
+    @Test
+    void scalarEnergyGuaranteesSingleHardViolationExceedsAnyFeasibleSoftCost() {
+        DefaultFitnessEvaluator defaultEvaluator = new DefaultFitnessEvaluator();
+        AppointmentRequest req1 = new AppointmentRequest(
+                1L, patient1, "Cardiology", 30, 5,
+                List.of(slot(8, 0, 12, 0)), Set.of("ECG")
+        );
+
+        OptimizationProblem problem = new OptimizationProblem(
+                List.of(doctorNoBreak1, doctorNoBreak2),
+                List.of(room1),
+                List.of(req1)
+        );
+
+        double maxPossibleFeasibleSoftCost = defaultEvaluator.computeHardPenaltyMultiplier(problem) - 500.0;
+        FitnessBreakdown feasibleWithHighSoftCost = new FitnessBreakdown(0, maxPossibleFeasibleSoftCost);
+        FitnessBreakdown infeasibleWithZeroSoftCost = new FitnessBreakdown(1, 0.0);
+
+        double feasibleEnergy = defaultEvaluator.computeScalarEnergy(problem, feasibleWithHighSoftCost);
+        double infeasibleEnergy = defaultEvaluator.computeScalarEnergy(problem, infeasibleWithZeroSoftCost);
+
+        // Even with zero soft cost, H=1 must have strictly higher energy (worse) than H=0
+        assertTrue(infeasibleEnergy > feasibleEnergy);
     }
 
     private static TimeSlot slot(int startHour, int startMinute, int endHour, int endMinute) {

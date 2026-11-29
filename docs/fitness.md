@@ -4,7 +4,7 @@
 **Module:** `scheduler-core`  
 **Language:** Java 17  
 **Packages:** `com.hospitalscheduler.model`, `com.hospitalscheduler.optimization`  
-**Scope:** Shared fitness evaluation rules, counting conventions, soft-cost formulas, and reference test fixtures (Decision D05)
+**Scope:** Shared fitness evaluation rules, counting conventions, violation diagnostics, soft-cost formulas, and reference test fixtures
 
 ## 1. Purpose and scope
 
@@ -14,7 +14,7 @@ All seven optimization methods (Greedy, Branch-and-Bound, Hill Climbing, Simulat
 
 1. Feasibility (`hardViolations == 0`) has strict priority over comfort and efficiency metrics (`softCost`).
 2. Candidate comparisons and progress curves are directly comparable across algorithms.
-3. Unit tests (`HardConstraintsTest` and `SoftCostsTest`) can verify each rule against hand-computed reference fixtures before implementation (TDD).
+3. Unit tests (`HardConstraintsTest` and `SoftCostsTest`) can verify each rule against hand-computed reference fixtures.
 
 ## 2. Time representation and interval semantics
 
@@ -72,9 +72,24 @@ For each scheduled appointment $a \in A$ with request $r = a.\text{getRequest}()
 - Rules **H-A1** through **H-A6** are evaluated independently on each appointment so that local-search algorithms receive a smooth gradient when resolving one violation at a time.
 - Notice that `d.isAvailable(t)` in `Doctor` returns `true` when both **H-A2** (within working hours) and **H-A3** (no overlap with unavailable slots/breaks) hold. Separating **H-A2** and **H-A3** in the violation count distinguishes scheduling outside a shift from overlapping a break or absence within a shift.
 
-### 3.4 Total hard violations
+### 3.4 Total hard violations and diagnostic details (`FitnessBreakdown.ViolationDetail`)
 
 $$H = H_{\text{missing/unknown}} + H_{\text{C1}} + H_{\text{C2}} + H_{\text{C3}} + \sum_{a \in A} \left( H_{\text{A1}}(a) + H_{\text{A2}}(a) + H_{\text{A3}}(a) + H_{\text{A4}}(a) + H_{\text{A5}}(a) + H_{\text{A6}}(a) \right)$$
+
+`DefaultFitnessEvaluator` populates `FitnessBreakdown.violationDetails()` with one `FitnessBreakdown.ViolationDetail(String constraintId, int count, Set<Long> requestIds)` per violated rule, in deterministic insertion order, such that the sum of all `count` values equals `hardViolations`:
+
+| Constant in `DefaultFitnessEvaluator` | `constraintId` string | `requestIds` content |
+| --- | --- | --- |
+| `MISSING_OR_UNKNOWN_REFERENCE` | `"H-REF_MISSING_OR_UNKNOWN"` | Missing request IDs or request IDs referencing unknown doctor/room/request |
+| `DOCTOR_COLLISION` | `"H-C1_DOCTOR_COLLISION"` | Both request IDs of each colliding pair on the same doctor |
+| `ROOM_COLLISION` | `"H-C2_ROOM_COLLISION"` | Both request IDs of each colliding pair in the same room |
+| `PATIENT_COLLISION` | `"H-C3_PATIENT_COLLISION"` | Both request IDs of each colliding pair for the same patient |
+| `DOCTOR_SPECIALTY` | `"H-A1_DOCTOR_SPECIALTY"` | Request IDs assigned to a doctor with a different specialty |
+| `DOCTOR_WORKING_HOURS` | `"H-A2_DOCTOR_WORKING_HOURS"` | Request IDs scheduled outside the assigned doctor's working hours |
+| `DOCTOR_UNAVAILABILITY` | `"H-A3_DOCTOR_UNAVAILABILITY"` | Request IDs overlapping a doctor's unavailable period or break |
+| `PATIENT_AVAILABILITY` | `"H-A4_PATIENT_AVAILABILITY"` | Request IDs scheduled outside the patient's availability windows |
+| `APPOINTMENT_DURATION` | `"H-A5_APPOINTMENT_DURATION"` | Request IDs whose time slot duration differs from `durationMinutes` |
+| `ROOM_EQUIPMENT` | `"H-A6_ROOM_EQUIPMENT"` | Request IDs assigned to a room missing required equipment |
 
 ## 4. Soft costs ($S$)
 

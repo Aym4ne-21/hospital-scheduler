@@ -10,6 +10,18 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
 
     private static final double MINUTES_PER_SLOT = 15.0;
 
+    // Shared constraint identifiers used to populate FitnessBreakdown.ViolationDetail.
+    public static final String MISSING_OR_UNKNOWN_REFERENCE = "H-REF_MISSING_OR_UNKNOWN";
+    public static final String DOCTOR_COLLISION = "H-C1_DOCTOR_COLLISION";
+    public static final String ROOM_COLLISION = "H-C2_ROOM_COLLISION";
+    public static final String PATIENT_COLLISION = "H-C3_PATIENT_COLLISION";
+    public static final String DOCTOR_SPECIALTY = "H-A1_DOCTOR_SPECIALTY";
+    public static final String DOCTOR_WORKING_HOURS = "H-A2_DOCTOR_WORKING_HOURS";
+    public static final String DOCTOR_UNAVAILABILITY = "H-A3_DOCTOR_UNAVAILABILITY";
+    public static final String PATIENT_AVAILABILITY = "H-A4_PATIENT_AVAILABILITY";
+    public static final String APPOINTMENT_DURATION = "H-A5_APPOINTMENT_DURATION";
+    public static final String ROOM_EQUIPMENT = "H-A6_ROOM_EQUIPMENT";
+
     private final double waitWeight;
     private final double idleWeight;
     private final double loadWeight;
@@ -34,36 +46,81 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
         Objects.requireNonNull(problem, "Optimization problem cannot be null");
         Objects.requireNonNull(schedule, "Schedule cannot be null");
 
-        int hardViolations = countHardViolations(problem, schedule);
+        ViolationCollector collector = collectHardViolations(problem, schedule);
         double softCost = computeSoftCost(problem, schedule);
-        return new FitnessBreakdown(hardViolations, softCost);
+        return new FitnessBreakdown(
+                collector.totalViolations(),
+                softCost,
+                collector.toViolationDetails()
+        );
     }
 
+
+    private static final double DEFAULT_WEEK_HORIZON_SLOTS = 7 * 24 * 4; // 672 slots of 15 min
+
+    /**
+     * Computes a strict upper bound S_max on the soft cost for the given problem
+     * and returns a penalty multiplier M > S_max so that 1 hard violation always
+     * outweighs any possible soft cost reduction.
+     */
+    public double computeHardPenaltyMultiplier(OptimizationProblem problem) {
+        Objects.requireNonNull(problem, "Optimization problem cannot be null");
+
+        double maxUrgencySum = 0.0;
+        for (AppointmentRequest request : problem.getRequests()) {
+            maxUrgencySum += Math.max(0, request.getUrgency());
+        }
+
+        int doctorCount = Math.max(1, problem.getDoctors().size());
+        double maxWaitCost = maxUrgencySum * DEFAULT_WEEK_HORIZON_SLOTS;
+        double maxIdleCost = doctorCount * DEFAULT_WEEK_HORIZON_SLOTS;
+        double maxLoadCost = doctorCount * DEFAULT_WEEK_HORIZON_SLOTS;
+
+        double maxSoftCost = waitWeight * maxWaitCost
+                + idleWeight * maxIdleCost
+                + loadWeight * maxLoadCost;
+
+        return Math.floor(maxSoftCost) + 1000.0;
+    }
+
+    /**
+     * Encodes the lexicographic fitness (H, S) into a single scalar energy
+     * E = M * H + S with M > S_max (used by algorithms such as Simulated Annealing).
+     */
+    public double computeScalarEnergy(OptimizationProblem problem, FitnessBreakdown breakdown) {
+        Objects.requireNonNull(problem, "Optimization problem cannot be null");
+        Objects.requireNonNull(breakdown, "Fitness breakdown cannot be null");
+
+        double multiplier = computeHardPenaltyMultiplier(problem);
+        return multiplier * breakdown.hardViolations() + breakdown.softCost();
+    }
 
 
     // ================================================================================
     // Hard Violations
     // ================================================================================
-    private int countHardViolations(OptimizationProblem problem, Schedule schedule) {
+    private ViolationCollector collectHardViolations(OptimizationProblem problem, Schedule schedule) {
         List<Appointment> appointments = schedule.getAppointments();
-        int violations = 0;
+        ViolationCollector collector = new ViolationCollector();
 
-        violations += countMissingOrUnknownReferences(problem, appointments);
-        violations += countPairwiseCollisions(appointments);
+        countMissingOrUnknownReferences(problem, appointments, collector);
+        countPairwiseCollisions(appointments, collector);
 
-        for (Appointment appointment : appointments){
-            violations += countSingleAppointmentViolations(appointment);
+        for (Appointment appointment : appointments) {
+            countSingleAppointmentViolations(appointment, collector);
         }
-        return violations;
+        return collector;
     }
 
-    private int countMissingOrUnknownReferences(OptimizationProblem problem, List<Appointment> appointments) {
-        int violations = 0;
+    private void countMissingOrUnknownReferences(
+            OptimizationProblem problem,
+            List<Appointment> appointments,
+            ViolationCollector collector) {
         // I will use Set to store Ids for two reasons:
         //      1.Fast search of constant time O(1)
         //      2.Ids mustn't be repeated
         Set<Long> problemRequestIds = new HashSet<>();
-        for (AppointmentRequest request : problem.getRequests()){
+        for (AppointmentRequest request : problem.getRequests()) {
             problemRequestIds.add(request.getId());
         }
 
@@ -76,50 +133,49 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
             problemRoomIds.add(room.getId());
         }
         Set<Long> scheduledRequestIds = new HashSet<>();
-        for (Appointment appointment : appointments){
+        for (Appointment appointment : appointments) {
             long requestId = appointment.getRequest().getId();
             scheduledRequestIds.add(requestId);
 
-            if (!problemRequestIds.contains(requestId)){
-                violations ++;
+            if (!problemRequestIds.contains(requestId)) {
+                collector.record(MISSING_OR_UNKNOWN_REFERENCE, requestId);
             }
             if (!problemDoctorIds.contains(appointment.getDoctor().getId())) {
-                violations++;
+                collector.record(MISSING_OR_UNKNOWN_REFERENCE, requestId);
             }
             if (!problemRoomIds.contains(appointment.getRoom().getId())) {
-                violations++;
+                collector.record(MISSING_OR_UNKNOWN_REFERENCE, requestId);
             }
         }
 
-        for (AppointmentRequest request : problem.getRequests()){
-            if (!scheduledRequestIds.contains(request.getId())){
-                violations ++;
+        for (AppointmentRequest request : problem.getRequests()) {
+            if (!scheduledRequestIds.contains(request.getId())) {
+                collector.record(MISSING_OR_UNKNOWN_REFERENCE, request.getId());
             }
         }
-    return violations;
     }
 
-    private int countPairwiseCollisions(List<Appointment> appointments) {
-        int violations = 0;
+    private void countPairwiseCollisions(List<Appointment> appointments, ViolationCollector collector) {
         int size = appointments.size();
-        for (int i=0; i<size; i++){
+        for (int i = 0; i < size; i++) {
             Appointment first = appointments.get(i);
+            long firstReqId = first.getRequest().getId();
             for (int j = i + 1; j < size; j++) {
                 Appointment second = appointments.get(j);
+                long secondReqId = second.getRequest().getId();
                 if (first.getTimeSlot().overlaps(second.getTimeSlot())) {
                     if (first.getDoctor().getId() == second.getDoctor().getId()) {
-                        violations++;
+                        collector.record(DOCTOR_COLLISION, firstReqId, secondReqId);
                     }
                     if (first.getRoom().getId() == second.getRoom().getId()) {
-                        violations++;
+                        collector.record(ROOM_COLLISION, firstReqId, secondReqId);
                     }
                     if (hasSamePatient(first, second)) {
-                        violations++;
+                        collector.record(PATIENT_COLLISION, firstReqId, secondReqId);
                     }
                 }
             }
         }
-        return violations;
     }
 
     private boolean hasSamePatient(Appointment first, Appointment second) {
@@ -130,49 +186,48 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
                 && firstPatient.getId() == secondPatient.getId();
     }
 
-    private int countSingleAppointmentViolations(Appointment appointment) {
-        int violations = 0;
+    private void countSingleAppointmentViolations(Appointment appointment, ViolationCollector collector) {
         AppointmentRequest request = appointment.getRequest();
+        long requestId = request.getId();
         Doctor doctor = appointment.getDoctor();
         Room room = appointment.getRoom();
         TimeSlot slot = appointment.getTimeSlot();
 
         if (!Objects.equals(doctor.getSpecialty(), request.getSpecialty())) {
-            violations++;
+            collector.record(DOCTOR_SPECIALTY, requestId);
         }
 
         // Appointment must line within one of the doctor's working shifts
         boolean withinWorkingHours = doctor.getWorkingHours().stream()
                 .anyMatch(workingSlot -> workingSlot.contains(slot));
         if (!withinWorkingHours) {
-            violations++;
+            collector.record(DOCTOR_WORKING_HOURS, requestId);
         }
 
         // Appointment must not overlap any of the doctor's unavailable periods / breaks
         boolean overlapsUnavailability = doctor.getUnavailableSlots().stream()
                 .anyMatch(unavailableSlot -> unavailableSlot.overlaps(slot));
         if (overlapsUnavailability) {
-            violations++;
+            collector.record(DOCTOR_UNAVAILABILITY, requestId);
         }
 
         // Appointment must lie within one of the patient's availability slots
         boolean withinPatientAvailability = request.getAvailableSlots().stream()
                 .anyMatch(availableSlot -> availableSlot.contains(slot));
         if (!withinPatientAvailability) {
-            violations++;
+            collector.record(PATIENT_AVAILABILITY, requestId);
         }
 
         // Scheduled slot duration must match the requested consultation duration
         long scheduledMinutes = ChronoUnit.MINUTES.between(slot.getStart(), slot.getEnd());
         if (scheduledMinutes != request.getDurationMinutes()) {
-            violations++;
+            collector.record(APPOINTMENT_DURATION, requestId);
         }
 
         // Assigned room must provide all required equipment
         if (!room.getEquipment().containsAll(request.getRequiredEquipment())) {
-            violations++;
+            collector.record(ROOM_EQUIPMENT, requestId);
         }
-        return violations;
     }
 
 
@@ -369,6 +424,63 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
 
         // otherwise their intersection is empty (0 min)
         return 0L;
+    }
+
+
+
+
+
+
+    private static final class ViolationCollector {
+        private final Map<String, Integer> counts = new LinkedHashMap<>();
+        private final Map<String, Set<Long>> affectedRequests = new LinkedHashMap<>();
+        private int totalViolations = 0;
+
+        void record(String constraintId, long... requestIds) {
+
+            // Add 1 to the current count, or initialize it to 1 if not present
+            counts.merge(constraintId, 1, Integer::sum);
+
+            // Get (or creat if it doesn't exist set of ids for that rule)
+            Set<Long> ids = affectedRequests.computeIfAbsent(constraintId, key -> new LinkedHashSet<>());
+
+            // add requestId concerned in the set
+            for (long id : requestIds) {
+                ids.add(id);
+            }
+
+            // H += 1
+            totalViolations++;
+        }
+
+        int totalViolations() {
+            return totalViolations;
+        }
+
+        List<FitnessBreakdown.ViolationDetail> toViolationDetails() {
+            List<FitnessBreakdown.ViolationDetail> details = new ArrayList<>();
+
+            for (String constraintId : counts.keySet()) {
+
+                // Get the number of violations for this constraint
+                int count = counts.get(constraintId);
+
+                // Get the affected request IDs, or an empty set if there are none
+                Set<Long> requestIds = affectedRequests.get(constraintId);
+                if (requestIds == null) {
+                    requestIds = Set.of();
+                }
+
+                // Create a detail object for this constraint
+                FitnessBreakdown.ViolationDetail detail =
+                        new FitnessBreakdown.ViolationDetail(constraintId, count, requestIds);
+
+                details.add(detail);
+            }
+
+            // Return all violation details
+            return details;
+        }
     }
 }
 
