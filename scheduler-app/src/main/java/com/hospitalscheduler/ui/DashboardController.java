@@ -1,0 +1,822 @@
+package com.hospitalscheduler.ui;
+
+import com.hospitalscheduler.repository.HospitalWeek;
+import com.hospitalscheduler.service.*;
+import javafx.fxml.FXML;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.chart.AreaChart;
+import javafx.scene.chart.CategoryAxis;
+import javafx.scene.chart.NumberAxis;
+import javafx.scene.chart.XYChart;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+/**
+ * Contrôleur principal du Tableau de Bord — Périmètre J1-YO + J2-YO :
+ * - Navigation complète vers les 5 vues (Vue d'ensemble, Données & Demandes, et vues squelettes
+ *   Optimisation / Planning / Expériences prêtes pour J3-YO et J8-YO).
+ * - Connexion PostgreSQL (Ilyass) / Mode Mémoire, sélecteur Hôpital & Semaine, KPIs et graphiques réels.
+ */
+public final class DashboardController {
+
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter SHORT_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM");
+    private static final DateTimeFormatter WIN_FMT = DateTimeFormatter.ofPattern("EEE dd/MM HH:mm");
+    private static final String[] DAY_NAMES = {"Lun", "Mar", "Mer", "Jeu", "Ven"};
+
+    @FXML
+    private BorderPane mainLayout;
+    private final BorderPane contentShell = new BorderPane();
+    private final HospitalDataService dataService;
+    private boolean uiBuilt = false;
+
+    // Sous-contrôleur J1-YO / J2-YO
+    private final DataManagementController dataManagementController;
+
+    // Vues principales (J1-YO : Vue d'ensemble + Données actives + 3 vues squelettes)
+    private final VBox overviewView = new VBox(18);
+    private final VBox settingsSkeletonView = new VBox(16);
+    private final VBox planningSkeletonView = new VBox(16);
+    private final VBox experimentsSkeletonView = new VBox(16);
+
+    // En-tête DB & Semaine
+    private final Label dbModeBadge = new Label();
+    private final TextField hospitalCodeField = new TextField();
+    private final DatePicker mondayDatePicker = new DatePicker();
+    private final Label feedbackBanner = new Label();
+
+    // 4 Cartes KPI (données réelles J1–J2)
+    private final Label kpiRequestsVal = new Label("0");
+    private final Label kpiRequestsSub = new Label("0 OPEN");
+    private final Label kpiResourcesVal = new Label("0 / 0");
+    private final Label kpiResourcesSub = new Label("Médecins / Salles");
+    private final Label kpiPatientsVal = new Label("0");
+    private final Label kpiPatientsSub = new Label("Patients enregistrés");
+    private final Label kpiDatasetVal = new Label("DEMO");
+    private final Label kpiDatasetSub = new Label("DemoInstanceFactory");
+
+    // Graphique Vue d'ensemble (répartition des demandes Lun-Ven)
+    private final AreaChart<String, Number> weeklyActivityChart;
+
+    // Carte bleue Hero (Dataset actif & traçabilité J2-YO)
+    private final Label heroWeekBadge = new Label("Sem. —");
+    private final Label heroPrimaryTitle = new Label("CHU-DEMO");
+    private final Label heroSubtitle = new Label("Source : DemoInstanceFactory");
+    private final Label heroStatRequests = new Label("0");
+    private final Label heroStatSeed = new Label("Démo");
+    private final Label heroStatProfile = new Label("DEMO");
+
+    // Listes dynamiques Vue d'ensemble (Demandes + Équipe Médicale)
+    private final VBox overviewRequestsContainer = new VBox(8);
+    private final VBox overviewAlertsContainer = new VBox(8);
+    private final VBox overviewDoctorsContainer = new VBox(8);
+
+    // Navigation latérale (vues J1-YO)
+    private final Button btnOverview = new Button("Vue d'ensemble");
+    private final Button btnData = new Button("Données & Demandes");
+    private final Button btnSettings = new Button("Optimisation");
+    private final Button btnCalendar = new Button("Planning & Calendrier");
+    private final Button btnExperiments = new Button("Expériences (Labo)");
+
+    public DashboardController() {
+        this(new HospitalDataService());
+    }
+
+    public DashboardController(HospitalDataService dataService) {
+        this.dataService = (dataService != null) ? dataService : new HospitalDataService();
+        this.dataManagementController = new DataManagementController(this.dataService);
+
+        CategoryAxis xWeek = new CategoryAxis();
+        NumberAxis yWeek = new NumberAxis();
+        yWeek.setMinorTickVisible(false);
+        this.weeklyActivityChart = new AreaChart<>(xWeek, yWeek);
+        this.weeklyActivityChart.setAnimated(false);
+        this.weeklyActivityChart.setLegendVisible(true);
+        this.weeklyActivityChart.setPrefHeight(230);
+
+        this.dataService.addStateListener(this::refreshAllBindings);
+    }
+
+    // [NOTE] Appelé automatiquement par FXMLLoader à l'ouverture de Dashboard.fxml pour construire et remplir l'interface.
+    @FXML
+    public void initialize() {
+        if (mainLayout == null) {
+            mainLayout = new BorderPane();
+        }
+        if (!uiBuilt) {
+            buildUI();
+            uiBuilt = true;
+        }
+        refreshAllBindings();
+    }
+
+    public BorderPane getRoot() {
+        if (!uiBuilt) {
+            initialize();
+        }
+        return mainLayout;
+    }
+
+    // [NOTE] Assemble la structure principale : barre latérale bleue à gauche + contenu (topbar, vue active, pied de page) à droite.
+    private void buildUI() {
+        mainLayout.setStyle("-fx-background-color: #F4F7FC;");
+        mainLayout.setLeft(buildSidebar());
+
+        contentShell.setStyle("-fx-background-color: #F4F7FC;");
+        contentShell.setTop(buildTopBar());
+
+        buildOverviewView();
+        buildSkeletonView(
+                settingsSkeletonView,
+                UiIcons.SLIDERS,
+                "#0B63F6",
+                "Optimisation & Paramètres des 7 Moteurs",
+                "Vue squelette J1-YO — Raccordement prévu en J3-YO (AlgorithmSettingsController)",
+                "• Sélection des 7 méthodes obligatoires (Glouton, Branch & Bound, Hill Climbing, Recuit Simulé, Tabou, Génétique, Mémétique).\n" +
+                "• Réglage des hyperparamètres, de la graine (seed), du budget et des poids de fitness.\n" +
+                "• Validation de plages et génération de l'objet JSONB persisté dans PostgreSQL."
+        );
+        buildSkeletonView(
+                planningSkeletonView,
+                UiIcons.CALENDAR,
+                "#14B8A6",
+                "Planning Hebdomadaire & Calendrier",
+                "Vue squelette J1-YO — Raccordement prévu en J3-YO (WeekCalendarCanvas)",
+                "• Grille hebdomadaire Lundi–Vendredi (08:00–18:00) par pas de 15 minutes (règle D03).\n" +
+                "• Filtrage Vue globale / Par Médecin / Par Salle, affichage des pauses et absences.\n" +
+                "• Code couleur par urgence (URGENT / PRIORITY / ROUTINE), surlignage des conflits et sauvegarde des candidats."
+        );
+        buildSkeletonView(
+                experimentsSkeletonView,
+                UiIcons.LAB,
+                "#7C3AED",
+                "Laboratoire Expérimental & Benchmarks",
+                "Vue squelette J1-YO — Parcours isolé du planning quotidien (raccordement J8-YO)",
+                "• Matrice d'expériences sur 20 graines fixes et tailles croissantes (6, 10, 15, 30, 75, 150 demandes).\n" +
+                "• Comparaison des 7 algorithmes sous budgets identiques : best, moyenne, écart-type, violations, durée et gap.\n" +
+                "• Classement global, Box Plots (quartiles Q1/Q2/Q3), courbes historiques PostgreSQL et export CSV (E46)."
+        );
+
+        HBox bottomBar = new HBox(12);
+        bottomBar.setAlignment(Pos.CENTER_LEFT);
+        bottomBar.setStyle("-fx-background-color: #FFFFFF; -fx-padding: 7 24; -fx-border-color: #E6ECF5; -fx-border-width: 1 0 0 0;");
+        Label statusTxt = new Label("Hospital Scheduler • J1–J2 (Core + PostgreSQL + UI)");
+        statusTxt.setStyle("-fx-text-fill: #94A3B8; -fx-font-size: 11px;");
+        bottomBar.getChildren().addAll(statusTxt, feedbackBanner);
+        contentShell.setBottom(bottomBar);
+
+        mainLayout.setCenter(contentShell);
+        showView(overviewView, btnOverview);
+    }
+
+    // ==================== SIDEBAR BLEU MÉDICAL ====================
+
+    // [NOTE] Construit la barre de navigation latérale bleue avec le logo et les 5 vues J1-YO.
+    private VBox buildSidebar() {
+        VBox sidebar = new VBox(8);
+        sidebar.getStyleClass().add("sidebar");
+        sidebar.setPrefWidth(234);
+        sidebar.setMinWidth(234);
+
+        HBox brandBox = new HBox(11);
+        brandBox.setAlignment(Pos.CENTER_LEFT);
+        brandBox.setPadding(new Insets(0, 6, 16, 6));
+
+        StackPane logoBadge = UiIcons.kpiBadge(UiIcons.PLUS_CROSS, "rgba(255,255,255,0.20)", "#FFFFFF", 38);
+        VBox brandTexts = new VBox(1);
+        Label brandTitle = new Label("Hospital App");
+        brandTitle.getStyleClass().add("sidebar-brand-title");
+        Label brandSub = new Label("Scheduler • CHU");
+        brandSub.getStyleClass().add("sidebar-brand-sub");
+        brandTexts.getChildren().addAll(brandTitle, brandSub);
+        brandBox.getChildren().addAll(logoBadge, brandTexts);
+
+        Label menuLbl = new Label("MENU PRINCIPAL");
+        menuLbl.getStyleClass().add("sidebar-section-label");
+
+        configureNavButton(btnOverview, UiIcons.DASHBOARD);
+        configureNavButton(btnData, UiIcons.CLIPBOARD);
+        configureNavButton(btnSettings, UiIcons.SLIDERS);
+        configureNavButton(btnCalendar, UiIcons.CALENDAR);
+        configureNavButton(btnExperiments, UiIcons.LAB);
+
+        btnOverview.setOnAction(e -> showView(overviewView, btnOverview));
+        btnData.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
+        btnSettings.setOnAction(e -> showView(settingsSkeletonView, btnSettings));
+        btnCalendar.setOnAction(e -> showView(planningSkeletonView, btnCalendar));
+        btnExperiments.setOnAction(e -> showView(experimentsSkeletonView, btnExperiments));
+
+        Region spacer = new Region();
+        VBox.setVgrow(spacer, Priority.ALWAYS);
+
+        Label footerBadge = new Label("J1–J2 • Core + PostgreSQL");
+        footerBadge.setStyle("-fx-text-fill: #BFDBFE; -fx-font-size: 11px; -fx-padding: 8 10;");
+
+        sidebar.getChildren().addAll(
+                brandBox, menuLbl,
+                btnOverview, btnData, btnSettings, btnCalendar, btnExperiments,
+                spacer, footerBadge
+        );
+        return sidebar;
+    }
+
+    private void configureNavButton(Button btn, String svgIcon) {
+        btn.setMaxWidth(Double.MAX_VALUE);
+        btn.setUserData(svgIcon);
+        btn.getStyleClass().add("nav-btn");
+        btn.setGraphic(UiIcons.icon(svgIcon, 16, "#E8F1FF"));
+    }
+
+    // [NOTE] Change la vue affichée au centre et met en surbrillance blanche le bouton actif dans la barre latérale.
+    private void showView(Node view, Button activeBtn) {
+        ScrollPane sp = new ScrollPane(view);
+        sp.setFitToWidth(true);
+        sp.getStyleClass().add("app-scroll");
+        contentShell.setCenter(sp);
+
+        for (Button b : List.of(btnOverview, btnData, btnSettings, btnCalendar, btnExperiments)) {
+            b.getStyleClass().removeAll("nav-btn", "nav-btn-active");
+            String svg = (String) b.getUserData();
+            if (b == activeBtn) {
+                b.getStyleClass().add("nav-btn-active");
+                b.setGraphic(UiIcons.icon(svg, 16, "#0B63F6"));
+            } else {
+                b.getStyleClass().add("nav-btn");
+                b.setGraphic(UiIcons.icon(svg, 16, "#E8F1FF"));
+            }
+        }
+    }
+
+    // ==================== TOP BAR BLANCHE ÉPURÉE ====================
+
+    // [NOTE] Construit la barre supérieure blanche (+ Nouvelle Demande, sélecteur Hôpital/Semaine, badge et bouton PostgreSQL).
+    private HBox buildTopBar() {
+        HBox topBar = new HBox(12);
+        topBar.getStyleClass().add("topbar");
+        topBar.setAlignment(Pos.CENTER_LEFT);
+
+        Button quickAddBtn = new Button("+ Nouvelle Demande");
+        quickAddBtn.getStyleClass().add("btn-teal");
+        quickAddBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
+
+        HBox weekPill = new HBox(8);
+        weekPill.getStyleClass().add("week-pill");
+        weekPill.setAlignment(Pos.CENTER_LEFT);
+
+        hospitalCodeField.setPrefWidth(105);
+        hospitalCodeField.setPromptText("Hôpital");
+
+        mondayDatePicker.setPrefWidth(128);
+        mondayDatePicker.setOnAction(e -> {
+            if (mondayDatePicker.getValue() != null) {
+                mondayDatePicker.setValue(DemoInstanceFactory.ensureMonday(mondayDatePicker.getValue()));
+            }
+        });
+
+        Button loadWeekBtn = new Button("Charger");
+        loadWeekBtn.getStyleClass().add("btn-soft");
+        loadWeekBtn.setOnAction(e -> handleLoadWeek());
+
+        Button saveWeekBtn = new Button("Sauver");
+        saveWeekBtn.getStyleClass().add("btn-primary");
+        saveWeekBtn.setOnAction(e -> handleSaveWeek());
+
+        Label hospLbl = new Label("Hôpital");
+        hospLbl.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #64748B;");
+        Label monLbl = new Label("Semaine");
+        monLbl.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #64748B;");
+
+        weekPill.getChildren().addAll(hospLbl, hospitalCodeField, monLbl, mondayDatePicker, loadWeekBtn, saveWeekBtn);
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        Button dbConnectBtn = new Button("PostgreSQL");
+        dbConnectBtn.getStyleClass().add("btn-soft");
+        dbConnectBtn.setGraphic(UiIcons.icon(UiIcons.DATABASE, 14, "#334155"));
+        dbConnectBtn.setOnAction(e -> showDatabaseDialog());
+
+        topBar.getChildren().addAll(quickAddBtn, weekPill, spacer, dbModeBadge, dbConnectBtn);
+        return topBar;
+    }
+
+    // ==================== VUE 1 : VUE D'ENSEMBLE ====================
+
+    // [NOTE] Construit la Vue d'ensemble J1–J2 : 4 KPIs réels, graphique Lun-Ven + carte bleue Dataset, listes Demandes & Équipe.
+    private void buildOverviewView() {
+        overviewView.setPadding(new Insets(22, 26, 26, 26));
+
+        HBox kpiRow = new HBox(16);
+        kpiRow.getChildren().addAll(
+                createModernKpiCard("Demandes Actives", kpiRequestsVal, kpiRequestsSub, UiIcons.CLIPBOARD, "#0B63F6"),
+                createModernKpiCard("Médecins & Salles", kpiResourcesVal, kpiResourcesSub, UiIcons.DOCTOR, "#14B8A6"),
+                createModernKpiCard("Patients", kpiPatientsVal, kpiPatientsSub, UiIcons.CHECK_CIRCLE, "#7C3AED"),
+                createModernKpiCard("Profil Dataset", kpiDatasetVal, kpiDatasetSub, UiIcons.PULSE, "#F59E0B")
+        );
+
+        HBox middleRow = new HBox(18);
+        middleRow.setAlignment(Pos.TOP_LEFT);
+
+        VBox chartCard = buildOverviewChartCard();
+        HBox.setHgrow(chartCard, Priority.ALWAYS);
+
+        VBox heroCard = buildOverviewHeroCard();
+        heroCard.setPrefWidth(340);
+        heroCard.setMinWidth(310);
+        heroCard.setMaxWidth(380);
+
+        middleRow.getChildren().addAll(chartCard, heroCard);
+
+        HBox bottomRow = new HBox(18);
+        bottomRow.setAlignment(Pos.TOP_LEFT);
+
+        VBox requestsCard = buildOverviewRequestsCard();
+        HBox.setHgrow(requestsCard, Priority.ALWAYS);
+
+        VBox rightCard = buildOverviewDoctorsCard();
+        HBox.setHgrow(rightCard, Priority.ALWAYS);
+
+        bottomRow.getChildren().addAll(requestsCard, rightCard);
+
+        overviewView.getChildren().addAll(kpiRow, middleRow, bottomRow);
+    }
+
+    private HBox createModernKpiCard(String title, Label valLabel, Label subLabel, String iconSvg, String badgeHex) {
+        HBox card = new HBox(12);
+        card.getStyleClass().add("kpi-card");
+        card.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(card, Priority.ALWAYS);
+
+        valLabel.getStyleClass().add("kpi-value");
+        Label titleLbl = new Label(title);
+        titleLbl.getStyleClass().add("kpi-title");
+        subLabel.getStyleClass().add("kpi-sub");
+
+        VBox texts = new VBox(2, valLabel, titleLbl, subLabel);
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        StackPane iconBadge = UiIcons.kpiBadge(iconSvg, badgeHex, "#FFFFFF", 48);
+        card.getChildren().addAll(texts, spacer, iconBadge);
+        return card;
+    }
+
+    private VBox buildOverviewChartCard() {
+        VBox card = new VBox(12);
+        card.getStyleClass().add("card");
+        card.setPadding(new Insets(18, 20, 14, 20));
+
+        VBox titles = new VBox(2);
+        Label cTitle = new Label("Répartition Hebdomadaire des Demandes");
+        cTitle.getStyleClass().add("card-title");
+        Label cSub = new Label("Nombre total de demandes par jour (Lun–Ven) et part des urgentes/prioritaires");
+        cSub.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748B;");
+        titles.getChildren().addAll(cTitle, cSub);
+
+        card.getChildren().addAll(titles, weeklyActivityChart);
+        return card;
+    }
+
+    private VBox buildOverviewHeroCard() {
+        VBox card = new VBox(14);
+        card.getStyleClass().add("hero-blue-card");
+        card.setAlignment(Pos.TOP_CENTER);
+
+        HBox topMeta = new HBox(8);
+        topMeta.setAlignment(Pos.CENTER_LEFT);
+        Label cardTag = new Label("Jeu de Données Actif");
+        cardTag.setStyle("-fx-text-fill: #FFFFFF; -fx-font-weight: bold; -fx-font-size: 14px;");
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        heroWeekBadge.setStyle("-fx-background-color: rgba(255,255,255,0.20); -fx-text-fill: white; -fx-font-size: 11px; -fx-font-weight: bold; -fx-padding: 3 10; -fx-background-radius: 12px;");
+        topMeta.getChildren().addAll(cardTag, sp, heroWeekBadge);
+
+        StackPane emblem = UiIcons.kpiBadge(UiIcons.CLIPBOARD, "rgba(255,255,255,0.22)", "#FFFFFF", 64);
+
+        VBox centerTitles = new VBox(3);
+        centerTitles.setAlignment(Pos.CENTER);
+        heroPrimaryTitle.setStyle("-fx-text-fill: white; -fx-font-size: 16.5px; -fx-font-weight: bold;");
+        heroSubtitle.setStyle("-fx-text-fill: #DBEAFE; -fx-font-size: 11.5px;");
+        heroSubtitle.setWrapText(true);
+        heroSubtitle.setAlignment(Pos.CENTER);
+        centerTitles.getChildren().addAll(heroPrimaryTitle, heroSubtitle);
+
+        HBox statsRow = new HBox(8);
+        statsRow.setAlignment(Pos.CENTER);
+        statsRow.getChildren().addAll(
+                createHeroStatPill("Demandes", heroStatRequests),
+                createHeroStatPill("Graine", heroStatSeed),
+                createHeroStatPill("Profil", heroStatProfile)
+        );
+
+        Button openDataBtn = new Button("Gérer Données & Générateur →");
+        openDataBtn.getStyleClass().add("btn-white");
+        openDataBtn.setMaxWidth(Double.MAX_VALUE);
+        openDataBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
+
+        card.getChildren().addAll(topMeta, emblem, centerTitles, statsRow, openDataBtn);
+        return card;
+    }
+
+    private VBox createHeroStatPill(String caption, Label valueLbl) {
+        VBox wrapper = new VBox(4);
+        wrapper.setAlignment(Pos.CENTER);
+        HBox.setHgrow(wrapper, Priority.ALWAYS);
+
+        Label capLbl = new Label(caption);
+        capLbl.setStyle("-fx-text-fill: #DBEAFE; -fx-font-size: 10.5px;");
+
+        valueLbl.setStyle("-fx-text-fill: #0B63F6; -fx-font-size: 13px; -fx-font-weight: bold;");
+        StackPane pill = new StackPane(valueLbl);
+        pill.getStyleClass().add("hero-stat-pill");
+        pill.setMaxWidth(Double.MAX_VALUE);
+
+        wrapper.getChildren().addAll(capLbl, pill);
+        return wrapper;
+    }
+
+    private VBox buildOverviewRequestsCard() {
+        VBox card = new VBox(12);
+        card.getStyleClass().add("card");
+        card.setPadding(new Insets(18, 20, 18, 20));
+
+        HBox header = new HBox(8);
+        header.setAlignment(Pos.CENTER_LEFT);
+        Label title = new Label("Demandes de Consultation");
+        title.getStyleClass().add("card-title");
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        Button seeAllBtn = new Button("Voir tout →");
+        seeAllBtn.getStyleClass().add("btn-ghost-link");
+        seeAllBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
+        header.getChildren().addAll(title, sp, seeAllBtn);
+
+        card.getChildren().addAll(header, overviewRequestsContainer);
+        return card;
+    }
+
+    private VBox buildOverviewDoctorsCard() {
+        VBox card = new VBox(12);
+        card.getStyleClass().add("card");
+        card.setPadding(new Insets(18, 20, 18, 20));
+
+        HBox header = new HBox(8);
+        header.setAlignment(Pos.CENTER_LEFT);
+        Label title = new Label("Équipe Médicale & Disponibilités");
+        title.getStyleClass().add("card-title");
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        Button seeDocsBtn = new Button("Détails →");
+        seeDocsBtn.getStyleClass().add("btn-ghost-link");
+        seeDocsBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
+        header.getChildren().addAll(title, sp, seeDocsBtn);
+
+        card.getChildren().addAll(header, overviewAlertsContainer, overviewDoctorsContainer);
+        return card;
+    }
+
+    // ==================== VUES SQUELETTES J1-YO (J3 / J8) ====================
+
+    // [NOTE] Construit une vue squelette propre (Optimisation, Planning ou Expériences) conformément au livrable J1-YO.
+    private void buildSkeletonView(VBox container, String iconSvg, String colorHex, String titleText, String badgeText, String details) {
+        container.setPadding(new Insets(22, 26, 26, 26));
+
+        VBox card = new VBox(14);
+        card.getStyleClass().add("card");
+        card.setPadding(new Insets(24));
+
+        HBox titleRow = new HBox(12);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        StackPane badgeIcon = UiIcons.kpiBadge(iconSvg, colorHex, "#FFFFFF", 44);
+        VBox titles = new VBox(2);
+        Label title = new Label(titleText);
+        title.getStyleClass().add("page-title");
+        Label subtitle = new Label("Livrable J1-YO : écran navigable prêt à être raccordé lors des lots suivants.");
+        subtitle.getStyleClass().add("page-subtitle");
+        titles.getChildren().addAll(title, subtitle);
+        titleRow.getChildren().addAll(badgeIcon, titles);
+
+        Label badge = new Label(badgeText);
+        badge.setStyle("-fx-background-color: #EFF6FF; -fx-text-fill: #0B63F6; -fx-font-weight: bold; -fx-padding: 5 12; -fx-background-radius: 14px; -fx-font-size: 11.5px;");
+
+        Label desc = new Label(details);
+        desc.setWrapText(true);
+        desc.setStyle("-fx-font-size: 13px; -fx-text-fill: #475569; -fx-line-spacing: 5px;");
+
+        card.getChildren().addAll(titleRow, badge, desc);
+        container.getChildren().add(card);
+    }
+
+    // ==================== ACTIONS PERSISTANCE (J2-YO) ====================
+
+    // [NOTE] Ouvre la fenêtre de connexion PostgreSQL (URL JDBC, user, password) ou bascule en Mode Mémoire.
+    private void showDatabaseDialog() {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Connexion PostgreSQL (scheduler-persistence)");
+        dialog.setHeaderText("Configurez la connexion JDBC vers PostgreSQL (ex: 127.0.0.1:55432 / project15_dev).");
+
+        ButtonType connectBtnType = new ButtonType("Tester & Connecter", ButtonBar.ButtonData.OK_DONE);
+        ButtonType offlineBtnType = new ButtonType("Mode Mémoire (Hors-ligne)", ButtonBar.ButtonData.OTHER);
+        dialog.getDialogPane().getButtonTypes().addAll(connectBtnType, offlineBtnType, ButtonType.CANCEL);
+
+        DatabaseConfig current = dataService.getActiveDbConfig();
+        TextField urlField = new TextField(current.getJdbcUrl());
+        urlField.setPrefWidth(430);
+        TextField userField = new TextField(current.getUser());
+        PasswordField passField = new PasswordField();
+        passField.setText(current.getPassword());
+        passField.setPromptText("Mot de passe POSTGRES_PASSWORD (.env)");
+
+        GridPane grid = new GridPane();
+        grid.setHgap(12);
+        grid.setVgap(10);
+        grid.setPadding(new Insets(16));
+        grid.add(new Label("URL JDBC :"), 0, 0);
+        grid.add(urlField, 1, 0);
+        grid.add(new Label("Utilisateur :"), 0, 1);
+        grid.add(userField, 1, 1);
+        grid.add(new Label("Mot de passe :"), 0, 2);
+        grid.add(passField, 1, 2);
+        dialog.getDialogPane().setContent(grid);
+
+        Optional<ButtonType> result = dialog.showAndWait();
+        if (result.isPresent()) {
+            ButtonType choice = result.get();
+            if (choice == connectBtnType) {
+                try {
+                    DatabaseConfig cfg = new DatabaseConfig(urlField.getText(), userField.getText(), passField.getText());
+                    dataService.connectToPostgres(cfg);
+                    setFeedback("Connecté à PostgreSQL (" + cfg.getUser() + ") !", false);
+                } catch (Exception ex) {
+                    showAlert(Alert.AlertType.ERROR, "Échec de connexion PostgreSQL",
+                            "Impossible de se connecter à PostgreSQL :\n" + ex.getMessage());
+                    setFeedback("Échec connexion PostgreSQL : " + ex.getMessage(), true);
+                }
+            } else if (choice == offlineBtnType) {
+                dataService.switchToInMemoryMode();
+                setFeedback("Basculé en Mode Mémoire (hors-ligne).", false);
+            }
+        }
+    }
+
+    // [NOTE] Charge la semaine demandée (code hôpital + lundi) depuis le repository actif via HospitalDataService.
+    private void handleLoadWeek() {
+        String code = hospitalCodeField.getText().trim();
+        LocalDate monday = DemoInstanceFactory.ensureMonday(mondayDatePicker.getValue());
+        mondayDatePicker.setValue(monday);
+        if (code.isEmpty()) {
+            setFeedback("Saisissez un code hôpital (ex: CHU-DEMO).", true);
+            return;
+        }
+        try {
+            boolean found = dataService.loadWeekFromRepository(code, monday);
+            if (found) {
+                setFeedback("Semaine chargée (" + code + " / " + monday.format(DATE_FMT) + ").", false);
+            } else {
+                showAlert(Alert.AlertType.INFORMATION, "Semaine introuvable",
+                        "Aucun hôpital '" + code + "' trouvé pour le lundi " + monday + ".");
+            }
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur de chargement DB", ex.getMessage());
+            setFeedback("Erreur chargement : " + ex.getMessage(), true);
+        }
+    }
+
+    // [NOTE] Sauvegarde la semaine courante dans PostgreSQL ou en mémoire via HospitalDataService.
+    private void handleSaveWeek() {
+        try {
+            dataService.saveCurrentWeekToRepository();
+            setFeedback("Semaine sauvegardée (" + (dataService.isPostgresConnected() ? "PostgreSQL" : "Mémoire") + ").", false);
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur de sauvegarde DB", ex.getMessage());
+            setFeedback("Erreur sauvegarde : " + ex.getMessage(), true);
+        }
+    }
+
+    // ==================== SYNCHRONISATION UI ====================
+
+    // [NOTE] Synchronise tous les composants UI (badge DB, 4 KPI, carte Hero, graphique et listes) dès que les données changent.
+    private void refreshAllBindings() {
+        HospitalWeek week = dataService.getCurrentWeek();
+        HospitalWeekJsonCodec.DatasetMetadata meta = dataService.getLastDatasetMetadata();
+
+        dbModeBadge.getStyleClass().removeAll("badge-db-on", "badge-db-off");
+        if (dataService.isPostgresConnected()) {
+            dbModeBadge.setText("● PostgreSQL");
+            dbModeBadge.getStyleClass().add("badge-db-on");
+        } else {
+            dbModeBadge.setText("● Mode Mémoire");
+            dbModeBadge.getStyleClass().add("badge-db-off");
+        }
+
+        if (week != null) {
+            hospitalCodeField.setText(week.hospital().code());
+            mondayDatePicker.setValue(week.startsOn());
+
+            int totalReqs = week.requests().size();
+            int openCount = 0;
+            int urgentCount = 0;
+            for (HospitalWeek.Request r : week.requests()) {
+                if (r.status() == HospitalWeek.RequestStatus.OPEN) openCount++;
+                if (r.urgency() == HospitalWeek.Urgency.URGENT) urgentCount++;
+            }
+
+            kpiRequestsVal.setText(String.valueOf(totalReqs));
+            kpiRequestsSub.setText(openCount + " OPEN • " + urgentCount + " urgente(s)");
+
+            kpiResourcesVal.setText(week.doctors().size() + " / " + week.rooms().size());
+            kpiResourcesSub.setText(week.doctors().size() + " médecins • " + week.rooms().size() + " salles");
+
+            kpiPatientsVal.setText(String.valueOf(week.patients().size()));
+            kpiPatientsSub.setText(week.specialties().size() + " spécialités • " + week.equipment().size() + " équipements");
+
+            kpiDatasetVal.setText(meta.profile());
+            kpiDatasetSub.setText(meta.source() + (meta.seed() != null ? " • seed=" + meta.seed() : ""));
+
+            heroWeekBadge.setText("Sem. " + week.startsOn().format(SHORT_DATE_FMT));
+            heroPrimaryTitle.setText(week.hospital().name());
+            heroSubtitle.setText(week.hospital().code() + " • Source : " + meta.source());
+            heroStatRequests.setText(String.valueOf(totalReqs));
+            heroStatSeed.setText(meta.seed() == null ? "Démo" : String.valueOf(meta.seed()));
+            heroStatProfile.setText(meta.profile());
+        }
+
+        refreshOverviewChart(week);
+        refreshOverviewRequestsList(week);
+        refreshOverviewDoctors(week);
+    }
+
+    // [NOTE] Alimente le graphique AreaChart de répartition des demandes par jour (Lun–Ven).
+    private void refreshOverviewChart(HospitalWeek week) {
+        weeklyActivityChart.getData().clear();
+        if (week == null) return;
+
+        int[] totalByDay = new int[5];
+        int[] urgentByDay = new int[5];
+        ZoneId zone = week.hospital().timeZone();
+        LocalDate monday = week.startsOn();
+
+        for (HospitalWeek.Request r : week.requests()) {
+            if (!r.availability().isEmpty()) {
+                LocalDate d = LocalDateTime.ofInstant(r.availability().get(0).startsAt(), zone).toLocalDate();
+                long day = ChronoUnit.DAYS.between(monday, d);
+                if (day >= 0 && day < 5) {
+                    totalByDay[(int) day]++;
+                    if (r.urgency() != HospitalWeek.Urgency.ROUTINE) {
+                        urgentByDay[(int) day]++;
+                    }
+                }
+            }
+        }
+
+        XYChart.Series<String, Number> sTotal = new XYChart.Series<>();
+        sTotal.setName("Demandes par jour");
+        XYChart.Series<String, Number> sUrg = new XYChart.Series<>();
+        sUrg.setName("Urgentes & Prioritaires");
+
+        for (int i = 0; i < 5; i++) {
+            sTotal.getData().add(new XYChart.Data<>(DAY_NAMES[i], totalByDay[i]));
+            sUrg.getData().add(new XYChart.Data<>(DAY_NAMES[i], urgentByDay[i]));
+        }
+        weeklyActivityChart.getData().addAll(sTotal, sUrg);
+    }
+
+    // [NOTE] Remplit la carte "Demandes de Consultation" de la Vue d'ensemble avec les demandes réelles et leurs badges d'urgence.
+    private void refreshOverviewRequestsList(HospitalWeek week) {
+        overviewRequestsContainer.getChildren().clear();
+        if (week == null || week.requests().isEmpty()) {
+            Label empty = new Label("Aucune demande de consultation pour cette semaine.");
+            empty.setStyle("-fx-text-fill: #94A3B8; -fx-font-style: italic; -fx-padding: 12 0;");
+            overviewRequestsContainer.getChildren().add(empty);
+            return;
+        }
+
+        Map<String, String> patientNames = new HashMap<>();
+        for (HospitalWeek.Patient p : week.patients()) {
+            patientNames.put(p.code(), p.displayName());
+        }
+        ZoneId zone = week.hospital().timeZone();
+
+        int maxShown = Math.min(6, week.requests().size());
+        for (int i = 0; i < maxShown; i++) {
+            HospitalWeek.Request req = week.requests().get(i);
+            String patName = patientNames.getOrDefault(req.patientCode(), req.patientCode());
+            String winStr = req.availability().isEmpty() ? "—"
+                    : LocalDateTime.ofInstant(req.availability().get(0).startsAt(), zone).format(WIN_FMT);
+
+            HBox row = new HBox(11);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setStyle("-fx-background-color: #FAFBFD; -fx-padding: 8 11; -fx-background-radius: 10px; -fx-border-color: #EDF2F9; -fx-border-radius: 10px;");
+
+            StackPane avatar = UiIcons.initialsAvatar(patName, "#EFF6FF", "#0B63F6", 34);
+
+            VBox info = new VBox(1);
+            Label nameLbl = new Label(patName);
+            nameLbl.setStyle("-fx-font-weight: bold; -fx-font-size: 12.5px; -fx-text-fill: #0F172A;");
+            Label metaLbl = new Label(req.specialtyCode() + " • " + req.durationMinutes() + " min");
+            metaLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B;");
+            info.getChildren().addAll(nameLbl, metaLbl);
+
+            Region sp = new Region();
+            HBox.setHgrow(sp, Priority.ALWAYS);
+
+            Label winLbl = new Label(winStr);
+            winLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #475569;");
+
+            Label urgBadge = new Label(req.urgency().name());
+            if (req.urgency() == HospitalWeek.Urgency.URGENT) {
+                urgBadge.getStyleClass().add("badge-urgent");
+            } else if (req.urgency() == HospitalWeek.Urgency.PRIORITY) {
+                urgBadge.getStyleClass().add("badge-priority");
+            } else {
+                urgBadge.getStyleClass().add("badge-routine");
+            }
+
+            row.getChildren().addAll(avatar, info, sp, winLbl, urgBadge);
+            overviewRequestsContainer.getChildren().add(row);
+        }
+
+        if (week.requests().size() > maxShown) {
+            Label more = new Label("+ " + (week.requests().size() - maxShown) + " autres demandes (cliquez 'Voir tout →')");
+            more.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B; -fx-padding: 4 0 0 4;");
+            overviewRequestsContainer.getChildren().add(more);
+        }
+    }
+
+    // [NOTE] Remplit la carte "Équipe Médicale & Disponibilités" avec les médecins réels et leurs pauses/absences.
+    private void refreshOverviewDoctors(HospitalWeek week) {
+        overviewAlertsContainer.getChildren().clear();
+        overviewDoctorsContainer.getChildren().clear();
+        if (week == null) return;
+
+        int absences = 0;
+        for (HospitalWeek.Doctor doc : week.doctors()) {
+            absences += doc.absences().size();
+        }
+        HBox infoBox = new HBox(11);
+        infoBox.setAlignment(Pos.CENTER_LEFT);
+        infoBox.setStyle("-fx-background-color: #EFF6FF; -fx-padding: 10 13; -fx-background-radius: 11px;");
+        StackPane iconWrap = new StackPane(UiIcons.icon(UiIcons.PULSE, 18, "#0B63F6"));
+        VBox texts = new VBox(1);
+        Label h = new Label(week.requests().size() + " demande(s) et " + week.doctors().size() + " médecin(s) chargés");
+        h.setStyle("-fx-font-weight: bold; -fx-font-size: 12px; -fx-text-fill: #0B63F6;");
+        Label d = new Label(absences + " absence(s) médecin déclarée(s) sur la semaine • " + week.rooms().size() + " salle(s) disponible(s).");
+        d.setStyle("-fx-font-size: 11px; -fx-text-fill: #334155;");
+        texts.getChildren().addAll(h, d);
+        infoBox.getChildren().addAll(iconWrap, texts);
+        overviewAlertsContainer.getChildren().add(infoBox);
+
+        String[] avatarBgs = {"#DBEAFE", "#CCFBF1", "#EDE9FE", "#FEF3C7"};
+        String[] avatarFgs = {"#0B63F6", "#0F766E", "#6D28D9", "#B45309"};
+
+        int maxDocs = Math.min(4, week.doctors().size());
+        for (int i = 0; i < maxDocs; i++) {
+            HospitalWeek.Doctor doc = week.doctors().get(i);
+
+            HBox row = new HBox(10);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setStyle("-fx-background-color: #FAFBFD; -fx-padding: 7 11; -fx-background-radius: 10px; -fx-border-color: #EDF2F9; -fx-border-radius: 10px;");
+
+            StackPane avatar = UiIcons.initialsAvatar(doc.displayName(), avatarBgs[i % avatarBgs.length], avatarFgs[i % avatarFgs.length], 32);
+
+            VBox info = new VBox(1);
+            Label nameLbl = new Label(doc.displayName());
+            nameLbl.setStyle("-fx-font-weight: bold; -fx-font-size: 12.5px; -fx-text-fill: #0F172A;");
+            Label specLbl = new Label(String.join(", ", doc.specialtyCodes())
+                    + " • " + doc.breaks().size() + " pauses • " + doc.absences().size() + " abs.");
+            specLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B;");
+            info.getChildren().addAll(nameLbl, specLbl);
+
+            Region sp = new Region();
+            HBox.setHgrow(sp, Priority.ALWAYS);
+
+            Label deptPill = new Label(doc.departmentCode());
+            deptPill.setStyle("-fx-background-color: #EFF4FB; -fx-text-fill: #0B63F6; -fx-font-weight: bold; -fx-font-size: 10.5px; -fx-padding: 3 9; -fx-background-radius: 10px;");
+
+            row.getChildren().addAll(avatar, info, sp, deptPill);
+            overviewDoctorsContainer.getChildren().add(row);
+        }
+    }
+
+    private void setFeedback(String message, boolean error) {
+        feedbackBanner.setText("  •  " + message);
+        feedbackBanner.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: " + (error ? "#DC2626;" : "#059669;"));
+    }
+
+    private static void showAlert(Alert.AlertType type, String title, String content) {
+        Alert alert = new Alert(type);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.setContentText(content);
+        alert.showAndWait();
+    }
+}
