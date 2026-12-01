@@ -327,8 +327,8 @@ optimizer interfaces remain the integration authority.
 `HospitalWeek` is the richer editing data contract. `ScheduleSnapshot` represents
 storage metadata and assignment IDs; its score/history use `FitnessBreakdown`.
 Optimizer code continues to consume `OptimizationProblem`, `Schedule` and
-`OptimizationResult`. V004 preserves both score components, every history entry
-and optimizer status. Legacy scalar scores remain available without automatic
+`OptimizationResult`. The consolidated V002 defines both score components, every
+history entry, optimizer status, execution metadata and diagnostics directly. Legacy scalar scores remain available without automatic
 conversion into unknown hard/soft values.
 
 See [repository usage and mapping rules](../scheduler-persistence/docs/database-setup.md#shared-core-integration).

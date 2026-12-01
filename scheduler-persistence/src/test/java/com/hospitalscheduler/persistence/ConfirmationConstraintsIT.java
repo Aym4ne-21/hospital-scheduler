@@ -6,19 +6,11 @@ import org.postgresql.util.PSQLException;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConfirmationConstraintsIT extends PostgresIntegrationTest {
-    private static final String MIGRATION = "V003__confirmed_appointment_exclusions.sql";
-
-    @Override
-    protected List<String> migrations() {
-        return List.of("V001__hospital_and_availability.sql", "V002__schedules.sql");
-    }
-
     @BeforeEach
     void seedSchedules() throws Exception {
         try (var c = dataSource.getConnection(); var s = c.createStatement()) {
@@ -45,7 +37,6 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
     void rejectsDoctorOverlapAcrossSchedulesButKeepsConflictingCandidates() throws Exception {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long conflict = candidate(2, 2, 1, 2, "09:15", "09:45");
-        upgrade();
         try (var c = dataSource.getConnection()) {
             confirm(c, first);
             exclusion(assertThrows(PSQLException.class, () -> confirm(c, conflict)), "confirmed_doctor_no_overlap");
@@ -58,7 +49,6 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
     void rejectsRoomOverlapWithoutDoctorCollision() throws Exception {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long conflict = candidate(2, 2, 2, 1, "09:15", "09:45");
-        upgrade();
         try (var c = dataSource.getConnection()) {
             confirm(c, first);
             exclusion(assertThrows(PSQLException.class, () -> confirm(c, conflict)), "confirmed_room_no_overlap");
@@ -66,13 +56,12 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
     }
 
     @Test
-    void preservesExistingReservationsAndAllowsAdjacencyAndIndependentResources() throws Exception {
+    void allowsAdjacencyAndIndependentResources() throws Exception {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long adjacent = candidate(2, 2, 1, 1, "09:30", "10:00");
         long independent = candidate(2, 3, 2, 2, "09:15", "09:45");
         try (var c = dataSource.getConnection()) {
-            confirm(c, first); // Existing V002 data is validated and retained on upgrade.
-            upgrade();
+            confirm(c, first);
             confirm(c, adjacent);
             confirm(c, independent);
             assertEquals(3, count(c, "hospital.confirmed_appointment"));
@@ -85,7 +74,6 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long later = candidate(2, 2, 1, 2, "10:00", "10:30");
         long conflict = candidate(3, 2, 1, 2, "09:15", "09:45");
-        upgrade();
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 UPDATE hospital.confirmed_appointment a SET
                     candidate_assignment_id=b.id,request_id=b.request_id,doctor_id=b.doctor_id,
@@ -102,23 +90,16 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
     }
 
     @Test
-    void rejectsInvalidLegacyDataAndRollsBackBothConstraints() throws Exception {
-        // Room-only conflict makes the second exclusion fail after the first has been built.
+    void conflictingConfirmationRollsBackTheWholeTransaction() throws Exception {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long conflict = candidate(2, 2, 2, 1, "09:15", "09:45");
         try (var c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
             confirm(c, first);
-            confirm(c, conflict);
-            PSQLException error = assertThrows(PSQLException.class, this::upgrade);
-            assertEquals("23P01", error.getSQLState());
-            assertEquals(2, count(c, "hospital.confirmed_appointment"));
-            try (var s = c.createStatement(); var r = s.executeQuery("""
-                    SELECT count(*) FROM pg_constraint
-                    WHERE conrelid='hospital.confirmed_appointment'::regclass AND contype='x'
-                    """)) {
-                assertTrue(r.next());
-                assertEquals(0, r.getInt(1));
-            }
+            exclusion(assertThrows(PSQLException.class, () -> confirm(c, conflict)), "confirmed_room_no_overlap");
+            c.rollback();
+            assertEquals(0, count(c, "hospital.confirmed_appointment"));
+            assertEquals(2, count(c, "hospital.candidate_assignment"));
         }
     }
 
@@ -135,7 +116,6 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
     private void concurrentConfirmation(boolean commit) throws Exception {
         long first = candidate(1, 1, 1, 1, "09:00", "09:30");
         long conflict = candidate(2, 2, 1, 2, "09:15", "09:45");
-        upgrade();
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (var blocker = dataSource.getConnection(); var observer = dataSource.getConnection()) {
             blocker.setAutoCommit(false);
@@ -182,19 +162,6 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
         } finally {
             executor.shutdownNow();
             assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
-        }
-    }
-
-    private void upgrade() throws Exception {
-        try (var c = dataSource.getConnection()) {
-            c.setAutoCommit(false);
-            try {
-                executeMigration(c, MIGRATION);
-                c.commit();
-            } catch (Exception error) {
-                c.rollback();
-                throw error;
-            }
         }
     }
 

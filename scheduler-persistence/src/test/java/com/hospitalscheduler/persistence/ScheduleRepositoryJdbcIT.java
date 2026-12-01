@@ -7,11 +7,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.hospitalscheduler.optimization.FitnessBreakdown;
+import com.hospitalscheduler.optimization.OptimizationProblem;
+import com.hospitalscheduler.optimization.OptimizationResult;
+import com.hospitalscheduler.optimization.OptimizationStatus;
+import com.hospitalscheduler.optimization.StoppingPolicy.StopReason;
+import com.hospitalscheduler.model.*;
 import java.sql.SQLException;
 import java.time.*;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,6 +46,124 @@ class ScheduleRepositoryJdbcIT extends PostgresIntegrationTest {
                     VALUES ('other.request',1,2,30,'URGENT',current_timestamp);
                     """);
         }
+    }
+
+    @Test
+    void roundTripsFullResultsWithDiagnosticsExecutionMetadataAndLocks() throws Exception {
+        OptimizationProblem problem = problem();
+        Schedule schedule = schedule(problem);
+        FitnessBreakdown initial = new FitnessBreakdown(3, 7.25, List.of(
+                new FitnessBreakdown.ViolationDetail("doctor's availability — تجربة", 2, Set.of(1L)),
+                new FitnessBreakdown.ViolationDetail("room", 1, Set.of())));
+        for (OptimizationStatus status : OptimizationStatus.values()) {
+            FitnessBreakdown best = switch (status) {
+                case FEASIBLE, OPTIMAL -> new FitnessBreakdown(0, 1.25);
+                default -> new FitnessBreakdown(1, 2.5, List.of(
+                        new FitnessBreakdown.ViolationDetail("room", 1, Set.of(1L, 2L))));
+            };
+            OptimizationResult result = new OptimizationResult(schedule, best,
+                    List.of(initial, initial, best), status, StopReason.EXHAUSTIVE_SEARCH,
+                    17, Long.MAX_VALUE, Duration.ofSeconds(2, 123456789), Duration.ofSeconds(5, 987654321));
+            String code = "result." + status;
+            StoredResult saved = repository.saveResult(metadata(code), result, Set.of(1L));
+            // Later hospital edits must not change the stored local appointment times.
+            try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+                s.executeUpdate("UPDATE hospital.hospital SET time_zone='UTC' WHERE code='hospital1'");
+            }
+            StoredResult loaded = repository.loadResult(code, problem).orElseThrow();
+            assertEquals(saved.stored(), loaded.stored());
+            assertEquals(status.name(), loaded.stored().snapshot().optimizerStatus());
+            assertEquals(best, loaded.result().bestFitness());
+            assertEquals(result.history(), loaded.result().history());
+            assertEquals(status, loaded.result().status());
+            assertEquals(result.stopReason(), loaded.result().stopReason());
+            assertEquals(result.completedIterations(), loaded.result().completedIterations());
+            assertEquals(result.evaluationCount(), loaded.result().evaluationCount());
+            assertEquals(result.activeElapsed(), loaded.result().activeElapsed());
+            assertEquals(result.wallElapsed(), loaded.result().wallElapsed());
+            assertEquals(Set.of(1L), loaded.lockedRequestIds());
+            Appointment restored = loaded.schedule().getAppointments().get(0);
+            assertSame(problem.getRequests().get(0), restored.getRequest());
+            assertSame(problem.getDoctors().get(0), restored.getDoctor());
+            assertSame(problem.getRooms().get(0), restored.getRoom());
+            assertEquals(schedule.getAppointments().get(0).getTimeSlot().getStart(), restored.getTimeSlot().getStart());
+            assertEquals(schedule.getAppointments().get(0).getTimeSlot().getEnd(), restored.getTimeSlot().getEnd());
+            try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+                s.executeUpdate("UPDATE hospital.hospital SET time_zone='Africa/Casablanca' WHERE code='hospital1'");
+            }
+        }
+        assertEquals(4, count("hospital.schedule_execution"));
+    }
+
+    @Test
+    void retainsStopReasonsAndEmptyHistoryWithoutInventingExecutionData() throws Exception {
+        OptimizationProblem problem = problem();
+        for (StopReason reason : StopReason.values()) {
+            OptimizationResult result = new OptimizationResult(schedule(problem), new FitnessBreakdown(0, 0),
+                    List.of(), OptimizationStatus.FEASIBLE, reason, 0, 0, Duration.ZERO, Duration.ZERO);
+            String code = "reason." + reason;
+            repository.saveResult(metadata(code), result, Set.of());
+            OptimizationResult restored = repository.loadResult(code, problem).orElseThrow().result();
+            assertEquals(reason, restored.stopReason());
+            assertTrue(restored.history().isEmpty());
+            assertEquals(Duration.ZERO, restored.activeElapsed());
+            assertEquals(Duration.ZERO, restored.wallElapsed());
+        }
+        repository.saveCandidate(candidate("candidate.only", List.of(assignment(1, 1, 1, false))));
+        assertThrows(IllegalStateException.class, () -> repository.loadResult("candidate.only", problem));
+        try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE hospital.schedule SET final_fitness=42, hard_violations=NULL, soft_cost=NULL "
+                    + "WHERE code='candidate.only'");
+        }
+        assertEquals(42, repository.load("candidate.only").orElseThrow().legacyFitness().intValueExact());
+        assertThrows(IllegalStateException.class, () -> repository.loadResult("candidate.only", problem));
+        assertEquals(1, repository.loadSchedule("candidate.only", problem).orElseThrow().getAppointments().size());
+        assertTrue(repository.loadResult("missing", problem).isEmpty());
+    }
+
+    @Test
+    void rollsBackFullResultWhenExecutionMetadataCannotBeSaved() throws Exception {
+        try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("ALTER TABLE hospital.schedule_execution ADD CONSTRAINT reject_execution CHECK (evaluation_count=0)");
+        }
+        OptimizationProblem problem = problem();
+        OptimizationResult result = new OptimizationResult(schedule(problem), new FitnessBreakdown(1, 0,
+                List.of(new FitnessBreakdown.ViolationDetail("test", 1, Set.of(1L)))),
+                List.of(new FitnessBreakdown(1, 0)), OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND,
+                StopReason.ITERATION_LIMIT, 1, 1, Duration.ZERO, Duration.ZERO);
+        assertThrows(ScheduleRepositoryException.class, () -> repository.saveResult(metadata("rollback"), result, Set.of()));
+        for (String table : List.of("schedule", "schedule_week", "algorithm", "candidate_assignment",
+                "schedule_fitness_history", "schedule_fitness_detail", "schedule_execution")) {
+            assertEquals(0, count("hospital." + table), table);
+        }
+    }
+
+    @Test
+    void candidateApiAlsoRetainsFitnessDiagnostics() {
+        FitnessBreakdown score = new FitnessBreakdown(1, 2,
+                List.of(new FitnessBreakdown.ViolationDetail("candidate", 1, Set.of(1L))));
+        ScheduleSnapshot candidate = new ScheduleSnapshot("diagnostics", "hospital1", MONDAY, ALGORITHM,
+                "{}", 42, score, List.of(), List.of(score), null);
+        assertEquals(candidate, repository.saveCandidate(candidate).snapshot());
+        assertEquals(candidate, repository.load("diagnostics").orElseThrow().snapshot());
+    }
+
+    private static RunMetadata metadata(String code) {
+        return new RunMetadata(code, "hospital1", MONDAY, ALGORITHM, "{}", 42);
+    }
+
+    private static OptimizationProblem problem() {
+        Doctor doctor = new Doctor(1, "One", "specialty1", List.of(), List.of());
+        Room room = new Room(1, "One", Set.of());
+        AppointmentRequest request = new AppointmentRequest(1, new Patient(1, "Test"), "specialty1",
+                30, 1, List.of(), Set.of());
+        return new OptimizationProblem(List.of(doctor), List.of(room), List.of(request));
+    }
+
+    private static Schedule schedule(OptimizationProblem problem) {
+        LocalDateTime start = LocalDateTime.ofInstant(START, ZoneId.of("Africa/Casablanca"));
+        return new Schedule(List.of(new Appointment(problem.getRequests().get(0), problem.getDoctors().get(0),
+                problem.getRooms().get(0), new TimeSlot(start, start.plusMinutes(30)))));
     }
 
     @Test

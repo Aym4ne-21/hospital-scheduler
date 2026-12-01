@@ -5,6 +5,8 @@ import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.optimization.FitnessBreakdown;
 import com.hospitalscheduler.optimization.OptimizationProblem;
 import com.hospitalscheduler.optimization.OptimizationResult;
+import com.hospitalscheduler.optimization.OptimizationStatus;
+import com.hospitalscheduler.optimization.StoppingPolicy.StopReason;
 import com.hospitalscheduler.repository.ScheduleRepository;
 import com.hospitalscheduler.repository.ScheduleRepositoryException;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
@@ -54,8 +56,10 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
             ZoneId zone = hospitalZone(c, metadata.hospitalCode());
             ScheduleSnapshot snapshot = new ScheduleSnapshot(metadata.code(), metadata.hospitalCode(), metadata.startsOn(),
                     metadata.algorithm(), metadata.parametersJson(), metadata.randomSeed(), result.bestFitness(),
-                    mapper.toAssignments(result.bestSchedule(), zone, locks), result.history(), result.status());
-            return new StoredResult(saveCandidate(c, snapshot, zone), result, locks);
+                    mapper.toAssignments(result.bestSchedule(), zone, locks), result.history(), result.status().name());
+            Stored stored = saveCandidate(c, snapshot, zone);
+            saveExecution(c, stored.id(), result);
+            return new StoredResult(stored, result, locks);
         });
     }
 
@@ -68,14 +72,10 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
             if (matches.isEmpty()) return Optional.empty();
             Stored stored = matches.get(0);
             ScheduleSnapshot snapshot = stored.snapshot();
-            if (snapshot.finalFitness() == null || snapshot.optimizerStatus() == null) {
-                throw new IllegalStateException("This version has no complete OptimizationResult; legacy scalar fitness cannot be split automatically");
-            }
             Schedule schedule = mapper.toSchedule(snapshot, problem, scheduleZone(c, scheduleCode));
             Set<Long> locks = new HashSet<>();
             snapshot.assignments().stream().filter(Assignment::locked).forEach(a -> locks.add(a.requestId()));
-            return Optional.of(new StoredResult(stored,
-                    new OptimizationResult(schedule, snapshot.finalFitness(), snapshot.history(), snapshot.optimizerStatus()), locks));
+            return Optional.of(new StoredResult(stored, loadExecution(c, stored, schedule), locks));
         });
     }
 
@@ -123,6 +123,10 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
                 candidate.optimizerStatus(), zone.getId());
         saveAssignments(c, scheduleId, hospitalId, candidate.assignments());
         saveHistory(c, scheduleId, candidate.history());
+        saveDetails(c, scheduleId, -1, candidate.finalFitness());
+        for (int i = 0; i < candidate.history().size(); i++) {
+            saveDetails(c, scheduleId, i, candidate.history().get(i));
+        }
         // Read back canonical JSON, database timestamps, IDs and deterministic assignment order.
         return read(c, "s.code=?", candidate.code()).get(0);
     }
@@ -172,6 +176,28 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
     }
 
     private static List<Stored> read(Connection c, String scope, Object... args) throws SQLException {
+        Map<Long, Map<Integer, List<FitnessBreakdown.ViolationDetail>>> details = new HashMap<>();
+        try (var s = prepare(c, """
+                SELECT f.schedule_id,f.iteration,f.constraint_id,f.violation_count,f.request_ids
+                FROM hospital.schedule_fitness_detail f JOIN hospital.schedule s ON s.id=f.schedule_id
+                JOIN hospital.schedule_week w ON w.id=s.schedule_week_id
+                JOIN hospital.hospital h ON h.id=w.hospital_id
+                """ + " WHERE " + scope + " ORDER BY f.schedule_id,f.iteration,f.position", args);
+             var r = s.executeQuery()) {
+            while (r.next()) {
+                java.sql.Array array = r.getArray("request_ids");
+                Set<Long> requestIds;
+                try {
+                    requestIds = new HashSet<>(Arrays.asList((Long[]) array.getArray()));
+                } finally {
+                    array.free();
+                }
+                details.computeIfAbsent(r.getLong("schedule_id"), ignored -> new HashMap<>())
+                        .computeIfAbsent(r.getInt("iteration"), ignored -> new ArrayList<>())
+                        .add(new FitnessBreakdown.ViolationDetail(r.getString("constraint_id"),
+                                r.getInt("violation_count"), requestIds));
+            }
+        }
         Map<Long, List<Assignment>> assignments = new HashMap<>();
         // Scope strings are internal constants. All user values are bound parameters.
         try (var s = prepare(c, ASSIGNMENTS + " WHERE " + scope + " ORDER BY a.schedule_id,a.request_id", args);
@@ -184,13 +210,15 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
         }
         Map<Long, List<FitnessBreakdown>> history = new HashMap<>();
         try (var s = prepare(c, """
-                SELECT f.schedule_id,f.hard_violations,f.soft_cost FROM hospital.schedule_fitness_history f
+                SELECT f.schedule_id,f.iteration,f.hard_violations,f.soft_cost FROM hospital.schedule_fitness_history f
                 JOIN hospital.schedule s ON s.id=f.schedule_id
                 JOIN hospital.schedule_week w ON w.id=s.schedule_week_id
                 JOIN hospital.hospital h ON h.id=w.hospital_id
                 """ + " WHERE " + scope + " ORDER BY f.schedule_id,f.iteration", args);
              var r = s.executeQuery()) {
-            while (r.next()) history.computeIfAbsent(r.getLong("schedule_id"), ignored -> new ArrayList<>()).add(fitness(r));
+            while (r.next()) history.computeIfAbsent(r.getLong("schedule_id"), ignored -> new ArrayList<>())
+                    .add(fitness(r, details.getOrDefault(r.getLong("schedule_id"), Map.of())
+                            .getOrDefault(r.getInt("iteration"), List.of())));
         }
         List<Stored> schedules = new ArrayList<>();
         try (var s = prepare(c, METADATA + " WHERE " + scope + " ORDER BY s.created_at,s.id", args);
@@ -200,7 +228,8 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
                 ScheduleSnapshot snapshot = new ScheduleSnapshot(r.getString("code"), r.getString("hospital_code"),
                         r.getObject("starts_on", LocalDate.class),
                         new Algorithm(r.getString("algorithm_code"), r.getString("algorithm_name"), r.getString("algorithm_version")),
-                        r.getString("parameters_json"), r.getLong("random_seed"), fitness(r),
+                        r.getString("parameters_json"), r.getLong("random_seed"),
+                        fitness(r, details.getOrDefault(id, Map.of()).getOrDefault(-1, List.of())),
                         assignments.getOrDefault(id, List.of()), history.getOrDefault(id, List.of()), r.getString("optimizer_status"));
                 schedules.add(new Stored(id, snapshot, Status.valueOf(r.getString("status")), instant(r, "created_at"),
                         r.getBigDecimal("final_fitness")));
@@ -209,9 +238,58 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
         return List.copyOf(schedules);
     }
 
-    private static FitnessBreakdown fitness(ResultSet r) throws SQLException {
+    private static FitnessBreakdown fitness(ResultSet r, List<FitnessBreakdown.ViolationDetail> details) throws SQLException {
         Integer hard = r.getObject("hard_violations", Integer.class);
-        return hard == null ? null : new FitnessBreakdown(hard, r.getDouble("soft_cost"));
+        return hard == null ? null : new FitnessBreakdown(hard, r.getDouble("soft_cost"), details);
+    }
+
+    private static void saveExecution(Connection c, long scheduleId, OptimizationResult result) throws SQLException {
+        try (var s = prepare(c, """
+                INSERT INTO hospital.schedule_execution
+                    (schedule_id,stop_reason,completed_iterations,evaluation_count,
+                     active_seconds,active_nanos,wall_seconds,wall_nanos)
+                VALUES (?,?,?,?,?,?,?,?)
+                """, scheduleId, result.stopReason().name(), result.completedIterations(), result.evaluationCount(),
+                result.activeElapsed().getSeconds(), result.activeElapsed().getNano(),
+                result.wallElapsed().getSeconds(), result.wallElapsed().getNano())) {
+            s.executeUpdate();
+        }
+    }
+
+    private static OptimizationResult loadExecution(Connection c, Stored stored, Schedule schedule) throws SQLException {
+        ScheduleSnapshot snapshot = stored.snapshot();
+        try (var s = prepare(c, "SELECT * FROM hospital.schedule_execution WHERE schedule_id=?", stored.id());
+             var r = s.executeQuery()) {
+            if (!r.next() || snapshot.finalFitness() == null || snapshot.optimizerStatus() == null) {
+                throw new IllegalStateException("This version has no complete OptimizationResult; "
+                        + "missing fitness, status or execution metadata cannot be inferred");
+            }
+            return new OptimizationResult(schedule, snapshot.finalFitness(), snapshot.history(),
+                    OptimizationStatus.valueOf(snapshot.optimizerStatus()), StopReason.valueOf(r.getString("stop_reason")),
+                    r.getInt("completed_iterations"), r.getLong("evaluation_count"),
+                    Duration.ofSeconds(r.getLong("active_seconds"), r.getInt("active_nanos")),
+                    Duration.ofSeconds(r.getLong("wall_seconds"), r.getInt("wall_nanos")));
+        }
+    }
+
+    private static void saveDetails(Connection c, long scheduleId, int iteration, FitnessBreakdown score) throws SQLException {
+        if (score.violationDetails().isEmpty()) return;
+        try (var s = c.prepareStatement("""
+                INSERT INTO hospital.schedule_fitness_detail
+                    (schedule_id,iteration,position,constraint_id,violation_count,request_ids) VALUES (?,?,?,?,?,?)
+                """)) {
+            for (int i = 0; i < score.violationDetails().size(); i++) {
+                FitnessBreakdown.ViolationDetail detail = score.violationDetails().get(i);
+                java.sql.Array ids = c.createArrayOf("bigint", detail.requestIds().stream().sorted().toArray(Long[]::new));
+                try {
+                    bind(s, scheduleId, iteration, i, detail.constraintId(), detail.count());
+                    s.setArray(6, ids);
+                    s.executeUpdate();
+                } finally {
+                    ids.free();
+                }
+            }
+        }
     }
 
     private static void saveHistory(Connection c, long scheduleId, List<FitnessBreakdown> history) throws SQLException {
