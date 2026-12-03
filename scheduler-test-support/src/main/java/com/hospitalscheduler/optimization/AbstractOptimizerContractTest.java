@@ -35,7 +35,7 @@ public abstract class AbstractOptimizerContractTest {
     protected abstract Optimizer createOptimizer();
 
     @BeforeEach
-    void setUpContractFixture() {
+    protected void setUpContractFixture() {
         fitnessEvaluator = new DefaultFitnessEvaluator();
         sampleProblem = buildSampleProblem();
         sampleInitialSchedule = buildInitialSchedule(sampleProblem);
@@ -48,7 +48,7 @@ public abstract class AbstractOptimizerContractTest {
      * logging, progress reporting and identifying the algorithm.
      */
     @Test
-    void exposesNonBlankOptimizerName() {
+    protected void exposesNonBlankOptimizerName() {
         Optimizer optimizer = createOptimizer();
 
         assertNotNull(optimizer.getName());
@@ -63,7 +63,7 @@ public abstract class AbstractOptimizerContractTest {
      * even if no improvement is found, the initial solution remains valid.
      */
     @Test
-    void neverReturnsResultWorseThanInitialScheduleAndKeepsAllRequests() {
+    protected void neverReturnsResultWorseThanInitialScheduleAndKeepsAllRequests() {
         Optimizer optimizer = createOptimizer();
         OptimizationRequest request = buildRequest(42L, 10, Set.of());
 
@@ -82,7 +82,7 @@ public abstract class AbstractOptimizerContractTest {
      * of the initial schedule.
      */
     @Test
-    void zeroIterationBudgetTerminatesAndPreservesInitialQuality() {
+    protected void zeroIterationBudgetTerminatesAndPreservesInitialQuality() {
         Optimizer optimizer = createOptimizer();
         OptimizationRequest request = buildRequest(42L, 0, Set.of());
 
@@ -101,7 +101,7 @@ public abstract class AbstractOptimizerContractTest {
      * doctor + room + start time + end time.
      */
     @Test
-    void preservesLockedAppointmentsFromInitialSchedule() {
+    protected void preservesLockedAppointmentsFromInitialSchedule() {
         Optimizer optimizer = createOptimizer();
         long lockedRequestId = 1L;
         OptimizationRequest request = buildRequest(42L, 10, Set.of(lockedRequestId));
@@ -125,7 +125,7 @@ public abstract class AbstractOptimizerContractTest {
      * exactly the same fitness and schedule.
      */
     @Test
-    void sameSeedAndIterationQuotaProduceIdenticalSchedule() {
+    protected void sameSeedAndIterationQuotaProduceIdenticalSchedule() {
         Optimizer firstOptimizer = createOptimizer();
         Optimizer secondOptimizer = createOptimizer();
 
@@ -159,7 +159,7 @@ public abstract class AbstractOptimizerContractTest {
      * 4. The final history entry matches the returned best result.
      */
     @Test
-    void historyIsNonEmptyMonotonicAndMatchesEvaluatedBestSchedule() {
+    protected void historyIsNonEmptyMonotonicAndMatchesEvaluatedBestSchedule() {
         Optimizer optimizer = createOptimizer();
         OptimizationRequest request = buildRequest(42L, 10, Set.of());
 
