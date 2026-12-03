@@ -86,6 +86,27 @@ List<AppointmentRequest> requests = problem.getRequests();
 
 `OptimizationProblem` makes defensive copies of the supplied lists. A null list or a null element throws a `NullPointerException`. Algorithms should treat the input problem as read-only and must not mutate shared problem data as a side effect of optimization.
 
+### 4.1 Weekly assignment helpers
+
+The caller supplies the week's Monday explicitly as a `LocalDate`:
+
+```java
+Map<Long, List<Appointment>> domains = AssignmentDomains.build(problem, monday);
+ExhaustiveSolver.solve(problem, evaluator, monday);
+```
+
+`AssignmentDomains` belongs to `scheduler-optimizers`; the independent tiny-instance
+oracle `ExhaustiveSolver` belongs to `scheduler-test-support`. Both reject null
+week starts and non-Monday dates. Availability windows are clipped to
+`[monday.atStartOfDay(), monday.plusWeeks(1).atStartOfDay())`; each appointment
+must fit completely inside that week. An appointment may end exactly at the
+following Monday's midnight. The 15-minute grid checks still apply.
+
+The domain map contains every problem request ID, in problem request order.
+Each value lists that request's compatible doctor/room/time assignments; an
+empty list means it has no valid assignment in the selected week. Duplicate IDs
+are rejected by the shared problem validator rather than overwriting a domain.
+
 ## 5. Fitness evaluation contract
 
 ### 5.1 Evaluator interface
@@ -283,6 +304,51 @@ In this example, `optimizer` is a concrete implementation of `Optimizer` and `ev
 `applyTo(schedule, problem, lockedRequestIds)` returns a new schedule without modifying the original. Moves that affect locked request IDs are rejected, including swaps involving either locked request. Moves do not guarantee feasibility; the fitness evaluator assesses the resulting schedule.
 
 All candidates must preserve completeness and the original doctor, room, start and end of each locked assignment. The test optimizer validates these properties before scoring candidates. The tracker does not validate candidates; implementations must enforce the contract when constructing schedules, applying moves or repairing candidates.
+
+### 6.8 Branch-and-bound optimizer
+
+`scheduler-optimizers` supplies `BranchAndBoundOptimizer`. The selected week's
+Monday is explicit, and the optimizer implements the shared `Optimizer` interface:
+
+```java
+BranchAndBoundOptimizer optimizer = new BranchAndBoundOptimizer(monday);
+OptimizationResult result = optimizer.optimize(request, listener);
+
+// Reuse a fitness already computed for this exact initial schedule/problem/configuration.
+OptimizationResult cachedResult = optimizer.optimize(request, initialFitness, listener);
+```
+
+The cached overload trusts the caller's fitness and does not evaluate the initial
+schedule again. Its evaluation counter includes that supplied baseline evaluation.
+Each run keeps its own state, preserving the input schedule and problem.
+
+The search visits requests in problem order and domain options in their generated
+order. It skips options overlapping an assigned appointment for the same doctor,
+room or patient. Every request keeps its full valid domain; the starting schedule
+provides an incumbent, without fixing any appointment. This optimizer requires
+`request.lockedRequestIds()` to be empty (`Set.of()`); nonempty lock sets are
+rejected. Other shared APIs retain their lock support. A feasible starting schedule
+must belong to the selected week's grid and valid domains.
+
+For `DefaultFitnessEvaluator`, a branch's lower bound is
+`waitWeight * waitingCostOfAssignedAppointments`. The evaluator exposes this as
+`waitingCostLowerBound(partialSchedule)`, reusing its waiting formula. Remaining
+waiting, idle gaps and workload imbalance are bounded by zero. A branch is pruned
+when this bound is at least the current feasible incumbent's soft cost. Other
+evaluator implementations use a conservative zero bound because their objective
+is not known. Full fitness evaluation is performed only for complete search leaves.
+
+One iteration is one visited search node, including the root and bound-pruned
+nodes. Time, iteration and stagnation limits, cancellation, pause/resume and thread
+interruption use the shared controls. The search checks controls before domain
+preparation, while preparing request domains for search, and within recursion and
+option loops. Domain generation itself completes before the next control check.
+
+Completed search returns `OPTIMAL` if a feasible schedule exists, or `INFEASIBLE`
+otherwise. An interrupted or limited search reports `FEASIBLE` or
+`NO_FEASIBLE_SOLUTION_FOUND`, without a proof claim. As required by the shared
+contract, the complete initial schedule remains the fallback when no feasible
+solution is found; its nonzero hard score must not be presented as a valid booking.
 
 ## 7. Cross-component integration requirements
 

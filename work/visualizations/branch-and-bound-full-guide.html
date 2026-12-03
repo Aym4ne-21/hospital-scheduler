@@ -1,0 +1,342 @@
+<div id="bnb-full-guide">
+  <style>
+    #bnb-full-guide { display: grid; gap: calc(var(--font-size-base) * 0.85); color: var(--foreground); }
+    #bnb-full-guide .guide-heading { padding-right: 90px; display: grid; gap: calc(var(--font-size-base) * 0.25); }
+    #bnb-full-guide .guide-step { display: grid; gap: calc(var(--font-size-base) * 0.4); }
+    #bnb-full-guide .guide-stats { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * 1.1); }
+    #bnb-full-guide .guide-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: calc(var(--font-size-base) * 1.5); }
+    #bnb-full-guide .guide-visual, #bnb-full-guide .guide-outline { min-width: 0; display: grid; align-content: start; gap: calc(var(--font-size-base) * 0.65); }
+    #bnb-full-guide .guide-tree { display: block; width: 100%; }
+    #bnb-full-guide .guide-tree text { fill: var(--foreground); font-family: inherit; }
+    #bnb-full-guide .guide-tree .tree-edge { fill: none; stroke: var(--border); stroke-width: 1.5; }
+    #bnb-full-guide .guide-legend { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * 0.8); }
+    #bnb-full-guide .guide-legend span { display: inline-flex; align-items: center; gap: calc(var(--font-size-base) * 0.35); }
+    #bnb-full-guide .legend-mark { display: inline-block; width: calc(var(--font-size-base) * 0.6); height: calc(var(--font-size-base) * 0.6); }
+    #bnb-full-guide .guide-lines { margin: 0; padding-left: calc(var(--font-size-base) * 1.8); display: grid; gap: calc(var(--font-size-base) * 0.4); }
+    #bnb-full-guide .guide-lines li { color: var(--muted-foreground); overflow-wrap: anywhere; }
+    #bnb-full-guide .guide-lines li[aria-current="step"] { color: var(--foreground); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
+    #bnb-full-guide .guide-result { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * 0.8); }
+    @media (max-width: 680px) { #bnb-full-guide .guide-layout { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+
+  <div class="guide-heading">
+    <h3>Branch and bound, one decision at a time</h3>
+    <div class="text-small text-muted">Monday 30 Nov 2026 · one doctor and room · 09:00–10:00 · 30-minute appointments</div>
+  </div>
+
+  <div class="viz-controls">
+    <button type="button" class="btn" data-previous>Previous</button>
+    <button type="button" class="btn btn-primary" data-next>Next step</button>
+    <span class="text-small tabular-nums" data-step-count></span>
+  </div>
+
+  <div class="guide-step" aria-live="polite" aria-atomic="true">
+    <strong data-stage></strong>
+    <p data-explanation></p>
+  </div>
+
+  <div class="guide-stats tabular-nums" aria-label="Search state">
+    <span>Lower bound: <strong data-bound>0</strong></span>
+    <span>Best cost: <strong data-best>6</strong></span>
+    <span>Visited nodes: <strong data-nodes>0</strong></span>
+    <span>Fitness evaluations: <strong data-evaluations>1</strong></span>
+  </div>
+
+  <div class="guide-layout">
+    <div class="guide-visual">
+      <svg class="guide-tree" role="img" aria-label="Current branch-and-bound search tree"></svg>
+      <div class="guide-legend text-small" aria-label="Tree legend">
+        <span><i class="legend-mark" style="background:var(--viz-series-1)"></i>Current</span>
+        <span><i class="legend-mark" style="background:var(--viz-series-2)"></i>Best leaf</span>
+        <span><i class="legend-mark" style="background:var(--viz-series-3)"></i>Conflict</span>
+        <span><i class="legend-mark" style="background:var(--viz-series-4)"></i>Bound prune</span>
+      </div>
+      <table class="table table-sm">
+        <caption class="sr-only">Assignments in the temporary branch and the retained best schedule</caption>
+        <thead><tr><th>Request</th><th>Current branch</th><th>Best schedule</th></tr></thead>
+        <tbody>
+          <tr><td>A · urgency 3</td><td class="tabular-nums" data-assigned-a>—</td><td class="tabular-nums" data-best-a>09:30–10:00</td></tr>
+          <tr><td>B · urgency 1</td><td class="tabular-nums" data-assigned-b>—</td><td class="tabular-nums" data-best-b>09:00–09:30</td></tr>
+        </tbody>
+      </table>
+      <div class="text-small" data-cost-detail></div>
+    </div>
+
+    <div class="guide-outline">
+      <strong>Algorithm outline</strong>
+      <ol class="guide-lines text-small">
+        <li data-operation="start">Retain the supplied schedule and fitness.</li>
+        <li data-operation="domains">Build every request's full weekly domain.</li>
+        <li data-operation="stop">Check limits, pause, cancellation, interruption.</li>
+        <li data-operation="bound">LB = weighted waiting of assigned requests.</li>
+        <li data-operation="prune">If LB ≥ best feasible cost: return.</li>
+        <li data-operation="complete">If every request is assigned:</li>
+        <li data-operation="evaluate">Evaluate the complete schedule.</li>
+        <li data-operation="update">Keep it if its fitness is better.</li>
+        <li data-operation="choose">Otherwise, try the next domain option.</li>
+        <li data-operation="conflict">If resources overlap: skip that option.</li>
+        <li data-operation="assign">Add the appointment to this branch.</li>
+        <li data-operation="recurse">Search the next request.</li>
+        <li data-operation="backtrack">Remove it; try the next option.</li>
+        <li data-operation="finish">Claim OPTIMAL only after search exhaustion.</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="guide-result text-small" aria-live="polite">
+    <span data-result>Result: not returned yet</span>
+    <span data-scope>All requests are free to move · fitness weights are 1</span>
+  </div>
+
+  <script>
+    (() => {
+      const root = document.getElementById('bnb-full-guide');
+      const query = selector => root.querySelector(selector);
+      const requests = [{id: 'A', urgency: 3}, {id: 'B', urgency: 1}];
+      const choices = [0, 15, 30];
+      const duration = 30;
+      const assigned = [];
+      let best = [{id: 'A', start: 30}, {id: 'B', start: 0}];
+      let bestCost = 6;
+      let visited = 0;
+      let evaluations = 1; // Includes the supplied, already calculated baseline fitness.
+      let active = 'root';
+      let trial = null;
+      let result = 'not returned yet';
+      const tree = [{key: 'root', parent: null, depth: 0, start: 0, label: 'Search root', status: 'open', bound: 0}];
+      const steps = [];
+
+      const clock = minutes => {
+        const total = 9 * 60 + minutes;
+        return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+      };
+      const interval = start => clock(start) + '–' + clock(start + duration);
+      const waiting = appointments => appointments.reduce((sum, appointment) => {
+        const request = requests.find(value => value.id === appointment.id);
+        return sum + request.urgency * appointment.start / 15;
+      }, 0);
+      const overlaps = (a, b) => a.start < b.start + duration && b.start < a.start + duration;
+
+      function score(appointments) {
+        const sorted = appointments.slice().sort((a, b) => a.start - b.start);
+        const hard = sorted.slice(1).filter((a, i) => overlaps(sorted[i], a)).length;
+        const idle = sorted.slice(1).reduce((sum, a, i) => sum + Math.max(0, a.start - sorted[i].start - duration) / 15, 0);
+        return {hard, wait: waiting(appointments), idle, load: 0, soft: waiting(appointments) + idle};
+      }
+
+      function emit(operation, title, explanation) {
+        steps.push({operation, title, explanation, assigned: assigned.map(a => ({...a})),
+          best: best.map(a => ({...a})), bestCost, visited, evaluations, active,
+          trial: trial ? {...trial} : null, result, bound: waiting(assigned),
+          tree: tree.map(node => ({...node}))});
+      }
+
+      emit('start', '1 · Receive the problem and the starting schedule',
+        'Both requests can start at 09:00, 09:15 or 09:30. A is more urgent. The supplied schedule puts B at 09:00 and A at 09:30: H = 0 and soft cost = 6.');
+      emit('start', '2 · Retain the starting schedule as the incumbent',
+        'Incumbent means best feasible schedule found so far. Its cost 6 is our initial cutoff. Its assignments are not fixed: A and B can both move. The cached fitness counts as evaluation 1.');
+      emit('stop', '3 · Check whether the run should stop',
+        'The Java code checks time, iteration and stagnation limits, cancellation, pause and interruption. This example has enough budget. An early stop would return the current best as FEASIBLE, without an optimality claim.');
+      emit('domains', '4 · Build the full domain for A',
+        'AssignmentDomains.build(problem, monday) creates compatible doctor, room and time choices. A has three: 09:00–09:30, 09:15–09:45 and 09:30–10:00.');
+      emit('domains', '5 · Build the full domain for B',
+        'B has the same three choices. Individual options fit availability, specialty, equipment and the week. Options from different requests can still conflict; the search checks that when trying them.');
+      emit('domains', '6 · Validate the supplied feasible incumbent',
+        'Each starting assignment must belong to its weekly domain. The domains remain unchanged. A complete starting schedule with H > 0 would not supply a soft-cost cutoff until a feasible schedule is found.');
+
+      function search(index, key) {
+        active = key;
+        const node = tree.find(value => value.key === key);
+        node.status = 'open';
+        emit('stop', 'Check the run controls',
+          'Every recursive search call checks the controls before doing more work. No limit or cancellation has been reached, so this branch can continue.');
+        const bound = waiting(assigned);
+        node.bound = bound;
+        emit('bound', 'Calculate the lower bound: ' + bound,
+          'Only assigned waiting contributes: ' + assigned.map(a => a.id + ' = ' + requests.find(r => r.id === a.id).urgency + ' × ' + (a.start / 15)).join(', ')
+          + (assigned.length ? '. ' : 'there are no assigned appointments yet. ')
+          + 'Remaining waiting, idle gaps and imbalance each have lower bound 0.');
+
+        if (bound >= bestCost) {
+          node.status = 'pruned';
+          visited++;
+          emit('prune', 'Prune: ' + bound + ' ≥ ' + bestCost,
+            'Fixed assignments already incur ' + bound + ' waiting points. Every completion costs at least that much, so this branch cannot beat the incumbent. No descendants or full fitness evaluation are needed.');
+          return;
+        }
+
+        if (index === requests.length) {
+          emit('complete', 'Every request is assigned exactly once',
+            'This is a complete candidate. Its assignments came from valid domains and passed the overlap checks. We now evaluate the whole schedule to verify H = 0 and calculate all soft costs.');
+          const fitness = score(assigned);
+          evaluations++;
+          emit('evaluate', 'Full fitness: H = ' + fitness.hard + ', soft cost = ' + fitness.soft,
+            'Waiting = ' + fitness.wait + ', idle gaps = ' + fitness.idle + ', workload imbalance = ' + fitness.load
+            + '. One doctor means imbalance is zero; adjacent appointments mean no gap. This is the only newly evaluated complete leaf.');
+          if (fitness.hard === 0 && fitness.soft < bestCost) {
+            const previousCost = bestCost;
+            best = assigned.map(a => ({...a}));
+            bestCost = fitness.soft;
+            node.status = 'best';
+            emit('update', 'Update the incumbent: ' + previousCost + ' → ' + bestCost,
+              'Retain this complete schedule. The tighter cutoff now applies to every remaining branch. The result is feasible, but the search has not yet proved it optimal.');
+          }
+          visited++;
+          emit('evaluate', 'Record the completed leaf',
+            'The Java tracker records this visited node and publishes the best fitness. Full evaluations and visited nodes are different counters. Next we return to the parent call.');
+          return;
+        }
+
+        visited++;
+        emit('choose', 'Expand the branch; select request ' + requests[index].id,
+          'The lower bound ' + bound + ' is below the best cost ' + bestCost + '. Count this search node and try the next request’s options in their generated time order.');
+        for (const start of choices) {
+          const appointment = {id: requests[index].id, start};
+          const childKey = key + '-' + appointment.id + start;
+          const child = {key: childKey, parent: key, depth: index + 1, start,
+            label: appointment.id + ' ' + clock(start), status: 'trying', bound: null};
+          tree.push(child);
+          active = childKey;
+          trial = appointment;
+          emit('choose', 'Try ' + appointment.id + ' at ' + interval(start),
+            'This is a possible next appointment, not an assignment yet. First compare it with the appointments already in the branch.');
+          if (assigned.some(other => overlaps(appointment, other))) {
+            child.status = 'conflict';
+            emit('conflict', 'Skip this option: resource overlap',
+              'Both requests use the same doctor and room. This option overlaps an assigned appointment. Skip it without adding it, recursing or evaluating fitness; adjacent endpoints would be allowed.');
+            active = key;
+            trial = null;
+            continue;
+          }
+          assigned.push(appointment);
+          trial = null;
+          child.status = 'open';
+          emit('assign', 'Assign ' + appointment.id + ' at ' + interval(start),
+            'No assigned appointment conflicts with this option. Add it to the temporary branch. These selected assignments stay fixed while exploring this branch.');
+          emit('recurse', 'Descend into the next search call',
+            'Pass the extended assignment list to search. The next call checks stopping controls, calculates the assigned-waiting bound, and either prunes, scores a complete leaf or chooses another request.');
+          search(index + 1, childKey);
+          assigned.pop();
+          active = key;
+          trial = null;
+          if (child.status === 'open') child.status = 'explored';
+          emit('backtrack', 'Backtrack: remove ' + appointment.id,
+            'Undo only the temporary assignment. Keep the best schedule and its score. The parent call can now try another option; previously selected times are not permanent restrictions.');
+        }
+        if (node.status === 'open') node.status = 'explored';
+      }
+
+      search(0, 'root');
+      active = 'root';
+      result = 'OPTIMAL · EXHAUSTIVE_SEARCH';
+      emit('finish', 'Search exhausted: the best schedule is optimal',
+        'All root options were explored or safely pruned. Return A at 09:00, B at 09:30, H = 0 and soft cost = 2. The actual Java implementation reports 5 visited nodes and 2 evaluations, including the cached baseline.');
+      emit('finish', 'Understand the result status',
+        'OPTIMAL requires completed search and a feasible best schedule. If stopped earlier, that schedule is only FEASIBLE. If no feasible schedule is found, completed search reports INFEASIBLE; early stopping reports NO_FEASIBLE_SOLUTION_FOUND.');
+
+      const view = 'branch-and-bound-full-guide-v1';
+      const clamp = value => Number.isInteger(value) ? Math.max(0, Math.min(steps.length - 1, value)) : 0;
+      const restored = window.openai?.widgetState?.privateContent;
+      let position = restored?.view === view ? clamp(restored.step) : 0;
+      const namespace = 'http://www.w3.org/2000/svg';
+
+      function svgElement(tag, attributes, text) {
+        const element = document.createElementNS(namespace, tag);
+        Object.entries(attributes || {}).forEach(([name, value]) => element.setAttribute(name, String(value)));
+        if (text !== undefined) element.textContent = text;
+        return element;
+      }
+
+      function renderTree(step) {
+        const svg = query('.guide-tree');
+        const width = Math.max(260, svg.clientWidth || root.clientWidth);
+        const maxDepth = Math.max(...step.tree.map(node => node.depth));
+        const height = 100 + maxDepth * 116;
+        const nodeWidth = Math.min(150, width / 3 - 12);
+        const layout = node => ({x: node.depth === 0 ? width / 2 : width * (node.start / 15 + 0.5) / 3,
+          y: 12 + node.depth * 116});
+        svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+        svg.setAttribute('height', height);
+        svg.replaceChildren(svgElement('title', {}, step.title), svgElement('desc', {}, step.explanation));
+        for (const node of step.tree) {
+          if (!node.parent) continue;
+          const parent = step.tree.find(value => value.key === node.parent);
+          const from = layout(parent), to = layout(node);
+          svg.append(svgElement('path', {class: 'tree-edge', d: 'M ' + from.x + ' ' + (from.y + 66)
+            + ' V ' + (from.y + 91) + ' H ' + to.x + ' V ' + to.y}));
+        }
+        for (const node of step.tree) {
+          const point = layout(node);
+          const current = step.active === node.key;
+          const color = node.status === 'best' ? 'var(--viz-series-2)' : node.status === 'conflict'
+            ? 'var(--viz-series-3)' : node.status === 'pruned' ? 'var(--viz-series-4)'
+            : current ? 'var(--viz-series-1)' : 'var(--muted)';
+          const subtitle = node.status === 'conflict' ? 'Conflict: skip' : node.status === 'pruned'
+            ? 'LB ' + node.bound + ' ≥ ' + step.bestCost : node.status === 'best' ? 'Best: S = 2'
+            : node.status === 'trying' ? 'Trying option' : node.bound === null ? 'Assigned' : 'LB = ' + node.bound;
+          const w = node.depth === 0 ? Math.min(170, width - 16) : nodeWidth;
+          const group = svgElement('g', {'aria-label': node.label + ': ' + subtitle});
+          group.append(svgElement('rect', {x: point.x - w / 2, y: point.y, width: w, height: 66, rx: 6,
+            fill: color, 'fill-opacity': color === 'var(--muted)' ? 0.7 : current ? 0.24 : 0.14}));
+          group.append(svgElement('text', {x: point.x, y: point.y + 26, 'text-anchor': 'middle'}, node.label));
+          group.append(svgElement('text', {x: point.x, y: point.y + 48, 'text-anchor': 'middle', class: 'text-small'}, subtitle));
+          svg.append(group);
+        }
+      }
+
+      function render() {
+        const step = steps[position];
+        root.dataset.step = String(position);
+        root.dataset.totalSteps = String(steps.length);
+        root.dataset.operation = step.operation;
+        root.dataset.bestCost = String(step.bestCost);
+        root.dataset.nodes = String(step.visited);
+        root.dataset.evaluations = String(step.evaluations);
+        query('[data-stage]').textContent = step.title;
+        query('[data-explanation]').textContent = step.explanation;
+        query('[data-step-count]').textContent = 'Step ' + (position + 1) + ' / ' + steps.length;
+        query('[data-bound]').textContent = step.bound;
+        query('[data-best]').textContent = step.bestCost;
+        query('[data-nodes]').textContent = step.visited;
+        query('[data-evaluations]').textContent = step.evaluations;
+        query('[data-result]').textContent = 'Result: ' + step.result;
+        for (const request of requests) {
+          const a = step.assigned.find(value => value.id === request.id);
+          const b = step.best.find(value => value.id === request.id);
+          query('[data-assigned-' + request.id.toLowerCase() + ']').textContent = a ? interval(a.start) : '—';
+          query('[data-best-' + request.id.toLowerCase() + ']').textContent = interval(b.start);
+        }
+        const terms = step.assigned.map(a => a.id + ': ' + requests.find(r => r.id === a.id).urgency + ' × ' + (a.start / 15));
+        query('[data-cost-detail]').textContent = terms.length ? 'Assigned waiting · ' + terms.join(' + ') + ' = ' + step.bound
+          : 'Assigned waiting · empty branch = 0';
+        root.querySelectorAll('[data-operation]').forEach(line => {
+          if (line.dataset.operation === step.operation) line.setAttribute('aria-current', 'step');
+          else line.removeAttribute('aria-current');
+        });
+        query('[data-previous]').disabled = position === 0;
+        query('[data-next]').disabled = position === steps.length - 1;
+        renderTree(step);
+      }
+
+      function move(delta) {
+        position = clamp(position + delta);
+        render();
+        const step = steps[position];
+        if (window.openai?.setWidgetState) {
+          window.openai.setWidgetState({modelContent: {step: position + 1, stage: step.title, lowerBound: step.bound,
+            bestCost: step.bestCost, assigned: step.assigned, bestSchedule: step.best, result: step.result},
+            privateContent: {view, step: position}}).catch(() => {});
+        }
+      }
+
+      query('[data-previous]').addEventListener('click', () => move(-1));
+      query('[data-next]').addEventListener('click', () => move(1));
+      window.addEventListener('openai:set_globals', event => {
+        const saved = event.detail?.globals?.widgetState?.privateContent;
+        if (saved?.view === view) { position = clamp(saved.step); render(); }
+      });
+      new ResizeObserver(() => renderTree(steps[position])).observe(root);
+      render();
+    })();
+  </script>
+</div>

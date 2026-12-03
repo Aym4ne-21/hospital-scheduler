@@ -7,6 +7,8 @@ import com.hospitalscheduler.model.Room;
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.model.TimeSlot;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +23,12 @@ public final class ExhaustiveSolver {
 
     public record Result(Schedule schedule, FitnessBreakdown fitness) { }
 
-    public static Optional<Result> solve(OptimizationProblem problem, FitnessEvaluator evaluator) {
+    /** Searches only appointments fully contained in the week starting on monday. */
+    public static Optional<Result> solve(OptimizationProblem problem, FitnessEvaluator evaluator, LocalDate monday) {
+        Objects.requireNonNull(monday, "Week start is required");
+        if (monday.getDayOfWeek() != DayOfWeek.MONDAY) {
+            throw new IllegalArgumentException("Week start must be a Monday");
+        }
         OptimizationProblemValidator.validate(problem);
         Objects.requireNonNull(evaluator);
         int count = problem.getRequests().size();
@@ -38,10 +45,12 @@ public final class ExhaustiveSolver {
                 }
             }
         }
-        return Optional.ofNullable(search(problem, evaluator, 0, new ArrayList<>(), null));
+        return Optional.ofNullable(search(problem, evaluator, monday.atStartOfDay(),
+                monday.plusWeeks(1).atStartOfDay(), 0, new ArrayList<>(), null));
     }
 
-    private static Result search(OptimizationProblem problem, FitnessEvaluator evaluator, int index,
+    private static Result search(OptimizationProblem problem, FitnessEvaluator evaluator,
+                                 LocalDateTime weekStart, LocalDateTime weekEnd, int index,
                                  List<Appointment> appointments, Result best) {
         if (index == problem.getRequests().size()) {
             Schedule schedule = new Schedule(appointments);
@@ -54,14 +63,16 @@ public final class ExhaustiveSolver {
 
         AppointmentRequest request = problem.getRequests().get(index);
         for (TimeSlot window : request.getAvailableSlots()) {
-            LocalDateTime lastStart = window.getEnd().minusMinutes(request.getDurationMinutes());
-            for (LocalDateTime start = window.getStart(); !start.isAfter(lastStart);
+            LocalDateTime firstStart = window.getStart().isBefore(weekStart) ? weekStart : window.getStart();
+            LocalDateTime end = window.getEnd().isAfter(weekEnd) ? weekEnd : window.getEnd();
+            LocalDateTime lastStart = end.minusMinutes(request.getDurationMinutes());
+            for (LocalDateTime start = firstStart; !start.isAfter(lastStart);
                  start = start.plusMinutes(SLOT_MINUTES)) {
                 TimeSlot slot = new TimeSlot(start, start.plusMinutes(request.getDurationMinutes()));
                 for (Doctor doctor : problem.getDoctors()) {
                     for (Room room : problem.getRooms()) {
                         appointments.add(new Appointment(request, doctor, room, slot));
-                        best = search(problem, evaluator, index + 1, appointments, best);
+                        best = search(problem, evaluator, weekStart, weekEnd, index + 1, appointments, best);
                         appointments.remove(appointments.size() - 1);
                     }
                 }
