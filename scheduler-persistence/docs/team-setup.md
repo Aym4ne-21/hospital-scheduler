@@ -58,10 +58,10 @@ docker compose ps
 docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -c "SELECT version, filename FROM public.database_schema_migration ORDER BY version;"
 ```
 
-Expected: the service is healthy and migration versions 1, 2, 3 and 4 are recorded.
-Repeating the migration command should report all four as already applied.
+Expected: the service is healthy and migration versions 1 and 2 are recorded.
+Repeating the migration command should report both as already applied.
 See [migration compatibility](database-setup.md#migrations) if this PC applied
-the earlier development V002.
+any earlier development migration chain.
 
 ## Test the host connection
 
@@ -100,7 +100,7 @@ On Windows PowerShell:
 ```
 
 The integration test uses its own disposable Testcontainers PostgreSQL instance,
-not the local Compose volume or `.env`. It should run 28 tests (six migration, seven hospital, eight schedule and seven exclusion tests) with no failures,
+not the local Compose volume or `.env`. It should run 33 tests (seven migration, seven hospital, twelve schedule and seven exclusion tests) with no failures,
 errors or skips. Attach its Failsafe text report and record each PC's OS, Java,
 Maven, Docker/Compose versions, commit SHA, host connection result and command
 outcomes in [J1-IL](proofs/J1-IL.md).

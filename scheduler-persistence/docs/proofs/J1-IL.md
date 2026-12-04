@@ -1,3 +1,6 @@
+> Historical evidence below describes the earlier development migration chain.
+> The current baseline is V001/V002; see the module README for current commands.
+
 # J1-IL — PostgreSQL and initial schema
 
 Day 1 owner: Ilyass. Reviewer: Amine. Team-PC results remain pending; use the

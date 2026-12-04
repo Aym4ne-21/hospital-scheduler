@@ -4,6 +4,8 @@ import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.optimization.FitnessBreakdown;
 import com.hospitalscheduler.optimization.OptimizationProblem;
 import com.hospitalscheduler.optimization.OptimizationResult;
+import com.hospitalscheduler.optimization.OptimizationStatus;
+import com.hospitalscheduler.optimization.StoppingPolicy;
 import com.hospitalscheduler.persistence.HospitalRepositoryJdbc;
 import com.hospitalscheduler.persistence.ScheduleRepositoryJdbc;
 import com.hospitalscheduler.repository.HospitalRepository;
@@ -192,8 +194,13 @@ public final class HospitalDataService {
             FitnessBreakdown fit = stored.snapshot().finalFitness() != null
                     ? stored.snapshot().finalFitness()
                     : new FitnessBreakdown(0, 0.0);
-            setCurrentResult(new OptimizationResult(reconstructed, fit, stored.snapshot().history(),
-                    stored.snapshot().optimizerStatus() != null ? stored.snapshot().optimizerStatus() : stored.status().name()));
+            OptimizationStatus optStatus = (fit.hardViolations() == 0)
+                    ? OptimizationStatus.FEASIBLE
+                    : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
+            setCurrentResult(new OptimizationResult(
+                    reconstructed, fit, stored.snapshot().history(),
+                    optStatus, StoppingPolicy.StopReason.COMPLETED,
+                    0, 0L, Duration.ZERO, Duration.ZERO));
         }
     }
 

@@ -1,6 +1,6 @@
 # PostgreSQL schema
 
-The Day 1 schema is in `src/main/resources/db/migration/V001__hospital_and_availability.sql`.
+The Day 1 schema is in `src/main/resources/db/migration/V001__hospital.sql`.
 It creates 19 tables in the `hospital` schema for the hospital, departments,
 specialties, doctors, rooms, equipment, patients, requests and their availability.
 The migration also installs `btree_gist`, uses foreign keys, and checks positive
@@ -46,7 +46,7 @@ contract to confirm.
 
 ## Day 2 task 1: schedules
 
-`V002__schedules.sql` adds five tables, bringing the total to 24:
+`V002__schedules.sql` adds eight tables, bringing the total to 27:
 
 | Table | Purpose |
 |---|---|
@@ -54,7 +54,10 @@ contract to confirm.
 | `schedule_week` | Hospital and local Monday date; one row per hospital/week. |
 | `schedule` | Saved version with method, JSON parameters, seed, fitness and lifecycle status. |
 | `candidate_assignment` | One proposed assignment per request per schedule, with doctor, room, interval and lock flag. |
-| `confirmed_appointment` | Operational reservation referring to the exact saved assignment. |
+| `confirmed_appointment` | Operational reservation referring to the exact saved assignment, protected by GiST exclusions. |
+| `schedule_fitness_history` | Ordered hard/soft score history. |
+| `schedule_execution` | Stop reason, counters and elapsed durations from the current core result. |
+| `schedule_fitness_detail` | Ordered score diagnostics and affected request ID sets. |
 
 A week can have several saved schedules. Candidate assignments use finite,
 positive, half-open `[start,end)` intervals and valid foreign keys, but overlapping
@@ -62,7 +65,7 @@ resources are allowed. `locked` can also be stored on a candidate; preserving
 locks during optimization is an application responsibility.
 
 Confirmed reservations repeat the assignment's request, doctor, room and instants
-for the resource exclusions added by V003. A composite foreign key
+for the resource exclusions defined in V002. A composite foreign key
 requires those values to match the saved assignment and prevents changing it
 while reserved. A request can have only one active confirmed reservation.
 Deleting a reservation preserves its candidate assignment and schedule history.
@@ -73,7 +76,7 @@ must be a JSON object. Status transitions, completeness, request duration matchi
 availability, specialty, equipment and week boundaries need application validation.
 Confirmation must eventually update reservations and schedule status atomically.
 
-V003 adds global doctor/room overlap exclusions. Confirmation transactions
+V002 includes global doctor/room overlap exclusions. Confirmation transactions
 remain subsequent work. Seed data and experiment
 tables remain later work.
 See [setup](database-setup.md), [team decisions](decisions.md), and the
@@ -102,8 +105,8 @@ for specialty selection, urgency configuration and representability checks.
 
 ## Day 2 task 3: confirmed resource exclusions
 
-`V003__confirmed_appointment_exclusions.sql` adds two GiST exclusion constraints
-to `confirmed_appointment`:
+`V002__schedules.sql` defines two GiST exclusion constraints directly on
+`confirmed_appointment`:
 
 | Constraint | Rejects |
 |---|---|
@@ -118,17 +121,15 @@ PostgreSQL returns SQLSTATE `23P01` and the violated constraint name. A conflict
 uncommitted reservation makes a competing insert wait; after its commit the
 competitor fails, or after its rollback the competitor can succeed.
 
-V003 validates existing reservations. If existing confirmed rows overlap, the
-migration fails atomically and keeps their data; resolve those conflicts before
-retrying. It never deletes or moves bookings automatically. Business validation,
-atomic replacement of a week's reservations, schedule status updates and stale
-version handling still belong in the future confirmation service/repository.
+The constraints protect reservations from the moment V002 creates the table.
+Business validation, atomic replacement of a week's reservations, schedule status
+updates and stale version handling belong in the future confirmation service.
 
 
 ## Day 2 task 3: schedule repository
 
 `ScheduleRepository` and `ScheduleSnapshot` live in core. The JDBC implementation
-in persistence uses V002 plus the V004 core-fitness extension.
+in persistence uses the complete V002 schema.
 `saveCandidate` creates a new saved version, reuses or creates its hospital week
 and algorithm, then inserts all assignments with a prepared JDBC batch. Any
 failed statement or invalid reference rolls the entire operation back.
@@ -140,20 +141,27 @@ fitness violations remain representable. This method never writes operational
 reservations or sets a schedule to CONFIRMED.
 
 Loads use repeatable-read transactions. Week loads fetch assignments and metadata
-and history in three grouped queries; versions are ordered by creation timestamp/ID and their
+and history/diagnostics in four grouped queries; versions are ordered by creation timestamp/ID and their
 assignments by request ID. Algorithm metadata, canonical JSON parameters, seed,
 both fitness components, timestamps and lock flags survive reload. Assignment database IDs
 remain internal; the public contract identifies an assignment by its request
 within the saved version.
 
 
-## Core contract extension: V004
+## Shared-core storage in V002
 
-`V004__core_fitness_contract.sql` adds `hard_violations` (integer), `soft_cost`
-(finite nonnegative double), `optimizer_status` and saved `time_zone` to schedule.
-The new `schedule_fitness_history` table stores ordered score pairs by schedule
-and zero-based list position. This raises the hospital-schema table count to 25.
-New repository writes preserve `FitnessBreakdown` directly without encoding a
-single scalar. Existing `final_fitness` values remain as legacy data, with unknown
-components left null. Existing schedule zones are initialized from the current
-hospital zone during the upgrade; new versions capture their zone on save.
+The `schedule` table stores independent `hard_violations` and `soft_cost`,
+optimizer status and the hospital time zone captured at save time. The optional
+`final_fitness` scalar supports the existing repository's `legacyFitness` accessor;
+new writes use the hard/soft pair without scalar encoding.
+
+`schedule_fitness_history` preserves every score entry by zero-based position.
+`schedule_execution` preserves stop reason, iteration/evaluation counters and
+active/wall elapsed durations as seconds plus nanoseconds.
+`schedule_fitness_detail` preserves ordered diagnostics and request ID sets;
+iteration `-1` denotes final fitness, and other values are history positions.
+`saveResult` writes all of these atomically; `loadResult` requires complete
+execution metadata. Lower-level candidates can be loaded with `load` or
+`loadSchedule` without execution data.
+
+Experiment tables, experiment aggregates and demo seeds remain later-day work.

@@ -53,9 +53,9 @@ class MigrationIT {
     void migratesEmptyDatabaseAndReplaysWithoutChangingTheJournal() throws Exception {
         migrate();
         try (var connection = connect()) {
-            assertEquals(25, scalar(connection, "SELECT count(*) FROM information_schema.tables "
+            assertEquals(27, scalar(connection, "SELECT count(*) FROM information_schema.tables "
                     + "WHERE table_schema='hospital' AND table_type='BASE TABLE'"));
-            assertEquals(4, scalar(connection, "SELECT count(*) FROM public.database_schema_migration"));
+            assertEquals(2, scalar(connection, "SELECT count(*) FROM public.database_schema_migration"));
             assertEquals(1, scalar(connection, "SELECT count(*) FROM pg_extension WHERE extname='btree_gist'"));
             assertEquals(0, scalar(connection, "SELECT count(*) FROM hospital.patient"));
             String before = journal(connection);
@@ -69,7 +69,7 @@ class MigrationIT {
         succeeds(POSTGRES.execInContainer("bash", "-c", """
                 mkdir -p /day1/src/main/resources/db/migration
                 cp -R /workspace/scripts /day1/scripts
-                cp /workspace/src/main/resources/db/migration/V001__hospital_and_availability.sql \
+                cp /workspace/src/main/resources/db/migration/V001__hospital.sql \
                     /day1/src/main/resources/db/migration/
                 """));
         migrate("/day1");
@@ -80,8 +80,28 @@ class MigrationIT {
             migrate();
             assertEquals(1, scalar(connection, "SELECT count(*) FROM hospital.hospital "
                     + "WHERE code='upgrade.hospital' AND name='Preserved hospital'"));
-            assertEquals(4, scalar(connection, "SELECT count(*) FROM public.database_schema_migration"));
+            assertEquals(2, scalar(connection, "SELECT count(*) FROM public.database_schema_migration"));
             assertTrue(journal(connection).startsWith(before + ","), "V001 journal must be preserved");
+        }
+    }
+
+    @Test
+    void rejectsChangedAppliedMigrationWithoutChangingDataOrJournal() throws Exception {
+        migrate();
+        succeeds(POSTGRES.execInContainer("bash", "-c", """
+                mkdir -p /changed/src/main/resources/db/migration
+                cp -R /workspace/scripts /changed/scripts
+                cp /workspace/src/main/resources/db/migration/*.sql /changed/src/main/resources/db/migration/
+                echo '-- changed after application' >> /changed/src/main/resources/db/migration/V002__schedules.sql
+                """));
+        try (var connection = connect()) {
+            String before = journal(connection);
+            ExecResult rejected = runMigration("/changed");
+            assertNotEquals(0, rejected.getExitCode());
+            assertTrue(rejected.getStderr().contains("changed after application"));
+            assertEquals(before, journal(connection));
+            assertEquals(27, scalar(connection, "SELECT count(*) FROM information_schema.tables "
+                    + "WHERE table_schema='hospital' AND table_type='BASE TABLE'"));
         }
     }
 
@@ -226,10 +246,13 @@ class MigrationIT {
     }
 
     private void migrate(String root) throws Exception {
-        ExecResult result = POSTGRES.execInContainer("env", "PGHOST=127.0.0.1", "PGPORT=5432",
+        succeeds(runMigration(root));
+    }
+
+    private ExecResult runMigration(String root) throws Exception {
+        return POSTGRES.execInContainer("env", "PGHOST=127.0.0.1", "PGPORT=5432",
                 "PGDATABASE=" + database, "PGUSER=" + POSTGRES.getUsername(),
                 "PGPASSWORD=" + POSTGRES.getPassword(), "bash", root + "/scripts/migrate-database.sh");
-        succeeds(result);
     }
 
     private static void succeeds(ExecResult result) {

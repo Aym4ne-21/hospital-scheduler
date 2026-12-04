@@ -151,7 +151,7 @@ public final class HospitalWeekMapper {
                 result.bestFitness(),
                 assignments,
                 result.history(),
-                result.status());
+                result.status().name());
     }
 
     // [NOTE] Reconstruit un Schedule Core à partir d'une version sauvegardée en DB (ScheduleSnapshot.Stored).

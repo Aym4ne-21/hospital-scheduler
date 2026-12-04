@@ -1,14 +1,18 @@
 package com.hospitalscheduler.service;
 
 import com.hospitalscheduler.model.Schedule;
+import com.hospitalscheduler.optimization.FitnessBreakdown;
 import com.hospitalscheduler.optimization.OptimizationProblem;
 import com.hospitalscheduler.optimization.OptimizationResult;
+import com.hospitalscheduler.optimization.OptimizationStatus;
+import com.hospitalscheduler.optimization.StoppingPolicy;
 import com.hospitalscheduler.persistence.CoreModelMapper;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleRepository;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.repository.ScheduleSnapshot.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -23,6 +27,7 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
 
     private final Map<String, Stored> byCode = new LinkedHashMap<>();
     private final Map<String, ZoneId> zoneByCode = new HashMap<>();
+    private final Map<String, OptimizationResult> resultByCode = new HashMap<>();
     private final CoreModelMapper mapper = new CoreModelMapper();
     private final ZoneId defaultZone;
     private long nextId = 1;
@@ -46,9 +51,10 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
         ScheduleSnapshot snapshot = new ScheduleSnapshot(
                 metadata.code(), metadata.hospitalCode(), metadata.startsOn(),
                 metadata.algorithm(), metadata.parametersJson(), metadata.randomSeed(),
-                result.bestFitness(), assignments, result.history(), result.status());
+                result.bestFitness(), assignments, result.history(), result.status().name());
         Stored stored = saveCandidate(snapshot);
         zoneByCode.put(metadata.code(), defaultZone);
+        resultByCode.put(metadata.code(), result);
         return new StoredResult(stored, result, locks);
     }
 
@@ -72,11 +78,24 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
             }
         }
 
-        String status = stored.snapshot().optimizerStatus() != null
-                ? stored.snapshot().optimizerStatus()
-                : stored.status().name();
-        OptimizationResult result = new OptimizationResult(
-                schedule, stored.snapshot().finalFitness(), stored.snapshot().history(), status);
+        OptimizationResult savedExec = resultByCode.get(scheduleCode);
+        OptimizationResult result;
+        if (savedExec != null) {
+            result = new OptimizationResult(
+                    schedule, savedExec.bestFitness(), savedExec.history(),
+                    savedExec.status(), savedExec.stopReason(),
+                    savedExec.completedIterations(), savedExec.evaluationCount(),
+                    savedExec.activeElapsed(), savedExec.wallElapsed());
+        } else {
+            FitnessBreakdown fit = stored.snapshot().finalFitness();
+            OptimizationStatus optStatus = (fit.hardViolations() == 0)
+                    ? OptimizationStatus.FEASIBLE
+                    : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
+            result = new OptimizationResult(
+                    schedule, fit, stored.snapshot().history(),
+                    optStatus, StoppingPolicy.StopReason.COMPLETED,
+                    0, 0L, Duration.ZERO, Duration.ZERO);
+        }
         return Optional.of(new StoredResult(stored, result, locks));
     }
 

@@ -1,0 +1,285 @@
+version: 2.1
+
+parameters:
+  run-persistence-it:
+    type: boolean
+    default: false
+
+executors:
+  java17:
+    docker:
+      - image: cimg/openjdk:17.0
+
+commands:
+  restore-maven:
+    parameters:
+      scope:
+        type: string
+    steps:
+      - run:
+          name: Calculate Maven cache inputs
+          shell: /bin/bash -eo pipefail
+          command: |
+            export LC_ALL=C
+            sha256sum pom.xml scheduler-*/pom.xml \
+              .mvn/wrapper/maven-wrapper.properties mvnw mvnw.cmd \
+              > /tmp/maven-cache-inputs
+      - restore_cache:
+          keys:
+            - v3-maven-<< parameters.scope >>-{{ arch }}-{{ checksum "/tmp/maven-cache-inputs" }}
+
+  save-maven:
+    parameters:
+      scope:
+        type: string
+    steps:
+      - save_cache:
+          key: v3-maven-<< parameters.scope >>-{{ arch }}-{{ checksum "/tmp/maven-cache-inputs" }}
+          paths:
+            - ~/.m2/repository
+            - ~/.m2/wrapper/dists
+
+  collect-reports:
+    steps:
+      - run:
+          name: Collect test and quality reports
+          when: always
+          shell: /bin/bash -eo pipefail
+          command: |
+            mkdir -p /tmp/test-results /tmp/ci-artifacts
+            find . -type f \
+              \( -path '*/target/surefire-reports/TEST-*.xml' \
+                 -o -path '*/target/failsafe-reports/TEST-*.xml' \) \
+              -exec cp --parents -t /tmp/test-results {} +
+            find . -type f -path '*/target/pmd.xml' \
+              -exec cp --parents -t /tmp/ci-artifacts {} +
+      - store_test_results:
+          path: /tmp/test-results
+      - store_artifacts:
+          path: /tmp/test-results
+          destination: junit-xml
+      - store_artifacts:
+          path: /tmp/ci-artifacts
+          destination: diagnostics
+
+  require-persistence-profile:
+    steps:
+      - run:
+          name: Require integrated persistence profile and compatible image
+          command: |
+            python3 - \<<'PY'
+            import os
+            import xml.etree.ElementTree as ET
+
+            ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+            root = ET.parse("scheduler-persistence/pom.xml").getroot()
+            profile = next((p for p in root.findall("m:profiles/m:profile", ns)
+                            if p.findtext("m:id", namespaces=ns) == "persistence-it"), None)
+            if profile is None:
+                raise SystemExit("Required persistence-it profile is missing; integration is blocked.")
+            image = profile.findtext("m:properties/m:postgres.image", namespaces=ns)
+            if image != os.environ["CI_POSTGRES_IMAGE"]:
+                raise SystemExit("PostgreSQL image differs from CI; revalidate the integrated profile.")
+            plugin = next((p for p in profile.findall("m:build/m:plugins/m:plugin", ns)
+                           if p.findtext("m:artifactId", namespaces=ns) == "maven-failsafe-plugin"), None)
+            goals = set() if plugin is None else {g.text for g in plugin.findall(
+                "m:executions/m:execution/m:goals/m:goal", ns)}
+            if not {"integration-test", "verify"}.issubset(goals):
+                raise SystemExit("persistence-it must bind both Failsafe integration-test and verify.")
+            print("Persistence profile, Failsafe lifecycle and PostgreSQL image verified.")
+            PY
+
+  verify-persistence-reports:
+    parameters:
+      mode:
+        type: enum
+        enum: [jdbc, testcontainers]
+    steps:
+      - run:
+          name: Require every expected integration suite to pass without skips
+          command: |
+            python3 - \<<'PY'
+            from pathlib import Path
+            import xml.etree.ElementTree as ET
+
+            expected = {"HospitalRepositoryJdbcIT", "ScheduleRepositoryJdbcIT", "ConfirmationConstraintsIT"}
+            if "<< parameters.mode >>" == "testcontainers":
+                expected.add("MigrationIT")
+            expected = {"com.hospitalscheduler.persistence." + name for name in expected}
+            reports = sorted(Path("scheduler-persistence/target/failsafe-reports").glob("TEST-*.xml"))
+            seen = set()
+            for report in reports:
+                root = ET.parse(report).getroot()
+                name = root.get("name")
+                if root.tag != "testsuite" or not name or name in seen:
+                    raise SystemExit(f"Invalid or duplicate suite in {report}")
+                seen.add(name)
+                counts = {}
+                for key in ("tests", "failures", "errors", "skipped"):
+                    value = root.get(key, "")
+                    if not value.isdecimal():
+                        raise SystemExit(f"Invalid {key} count in {report}")
+                    counts[key] = int(value)
+                cases = root.findall("testcase")
+                if counts["tests"] <= 0 or len(cases) != counts["tests"]:
+                    raise SystemExit(f"No tests or inconsistent testcase count in {report}")
+                if any(counts[key] for key in ("failures", "errors", "skipped")):
+                    raise SystemExit(f"Failed, errored or skipped tests in {report}: {counts}")
+                if any(root.findall(".//" + outcome) for outcome in ("failure", "error", "skipped")):
+                    raise SystemExit(f"Unsuccessful testcase outcome in {report}")
+                print(f"{name}: {counts['tests']} tests, zero failures/errors/skips")
+            if expected - seen:
+                raise SystemExit("Missing expected integration suites: " + ", ".join(sorted(expected - seen)))
+            PY
+
+jobs:
+  build-and-test:
+    parameters:
+      integration:
+        type: boolean
+        default: false
+      cache-scope:
+        type: string
+        default: linux-docker-java17-unit
+    docker:
+      - image: cimg/openjdk:17.0
+      - image: postgres:18.7-bookworm
+        environment:
+          POSTGRES_DB: scheduler_ci
+          POSTGRES_USER: scheduler_ci
+          POSTGRES_PASSWORD: ci_disposable_only
+    environment:
+      CI_POSTGRES_IMAGE: postgres:18.7-bookworm
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: scheduler_ci
+      PGUSER: scheduler_ci
+      PGPASSWORD: ci_disposable_only
+      PGCONNECT_TIMEOUT: "2"
+    steps:
+      - checkout
+      - restore-maven:
+          scope: << parameters.cache-scope >>
+      - run:
+          name: Display Java and Wrapper Maven versions
+          command: |
+            java -version
+            sh ./mvnw --version
+      - run:
+          name: Prepare PostgreSQL client and XML validation tools
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client python3
+      - run:
+          name: Verify bounded PostgreSQL readiness and authenticated SQL connection
+          shell: /bin/bash -eo pipefail
+          command: |
+            set -eo pipefail
+            mkdir -p /tmp/ci-artifacts
+            timeout 90s bash -eo pipefail -c '
+              until pg_isready -q; do
+                sleep 2
+              done
+              psql -X --no-password -v ON_ERROR_STOP=1 \
+                -c "SELECT version(), current_user, current_database();"
+            ' | tee /tmp/ci-artifacts/postgres-connection.txt
+      - unless:
+          condition: << parameters.integration >>
+          steps:
+            - run:
+                name: Clean reactor build and unit tests alongside PostgreSQL
+                command: sh ./mvnw --batch-mode --no-transfer-progress clean verify
+      - when:
+          condition: << parameters.integration >>
+          steps:
+            - require-persistence-profile
+            - run:
+                name: Run external PostgreSQL JDBC integration suites
+                command: |
+                  sh ./mvnw --batch-mode --no-transfer-progress \
+                    -pl scheduler-persistence -am -Ppersistence-it \
+                    -Dit.test=HospitalRepositoryJdbcIT,ScheduleRepositoryJdbcIT,ConfirmationConstraintsIT \
+                    -Dpostgres.image="$CI_POSTGRES_IMAGE" \
+                    -Dscheduler.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/scheduler_ci \
+                    -Dscheduler.test.jdbc.user="$PGUSER" \
+                    -Dscheduler.test.jdbc.password="$PGPASSWORD" \
+                    clean verify
+            - verify-persistence-reports:
+                mode: jdbc
+      - save-maven:
+          scope: << parameters.cache-scope >>
+      - collect-reports
+
+  quality:
+    executor: java17
+    steps:
+      - checkout
+      - restore-maven:
+          scope: linux-docker-java17-quality
+      - run:
+          name: Display Java and Wrapper Maven versions
+          command: |
+            java -version
+            sh ./mvnw --version
+      - run:
+          name: Check production Java correctness rules
+          command: sh ./mvnw --batch-mode --no-transfer-progress -Pquality -DskipTests clean verify
+      - save-maven:
+          scope: linux-docker-java17-quality
+      - collect-reports
+
+  testcontainers-integration:
+    machine:
+      image: ubuntu-2404:2026.11.1
+    resource_class: medium
+    environment:
+      CI_POSTGRES_IMAGE: postgres:18.7-bookworm
+    steps:
+      - checkout
+      - run:
+          name: Prepare Java 17 and verify Docker
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openjdk-17-jdk-headless python3
+            printf '%s\n' \
+              'export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64' \
+              'export PATH="$JAVA_HOME/bin:$PATH"' >> "$BASH_ENV"
+            /usr/lib/jvm/java-17-openjdk-amd64/bin/java -version
+            docker version
+            docker info
+      - restore-maven:
+          scope: linux-ubuntu2404-java17-testcontainers
+      - run:
+          name: Display Wrapper Maven version
+          command: sh ./mvnw --version
+      - require-persistence-profile
+      - run:
+          name: Run full persistence profile with genuine Testcontainers
+          command: |
+            sh ./mvnw --batch-mode --no-transfer-progress \
+              -pl scheduler-persistence -am -Ppersistence-it \
+              -Dpostgres.image="$CI_POSTGRES_IMAGE" clean verify
+      - verify-persistence-reports:
+          mode: testcontainers
+      - save-maven:
+          scope: linux-ubuntu2404-java17-testcontainers
+      - collect-reports
+
+workflows:
+  continuous-integration:
+    jobs:
+      - build-and-test
+      - quality:
+          requires:
+            - build-and-test
+
+  persistence-validation:
+    when: << pipeline.parameters.run-persistence-it >>
+    jobs:
+      - build-and-test:
+          name: postgres-jdbc-integration
+          integration: true
+          cache-scope: linux-docker-java17-persistence
+      - testcontainers-integration:
+          requires:
+            - postgres-jdbc-integration
