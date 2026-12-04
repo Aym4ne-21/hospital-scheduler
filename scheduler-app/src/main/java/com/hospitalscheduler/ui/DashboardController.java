@@ -1,7 +1,13 @@
 package com.hospitalscheduler.ui;
 
+import com.hospitalscheduler.model.Schedule;
+import com.hospitalscheduler.optimization.*;
 import com.hospitalscheduler.repository.HospitalWeek;
+import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.service.*;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.Timeline;
 import javafx.fxml.FXML;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -12,6 +18,7 @@ import javafx.scene.chart.NumberAxis;
 import javafx.scene.chart.XYChart;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.util.Duration;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -39,14 +46,26 @@ public final class DashboardController {
     private final HospitalDataService dataService;
     private boolean uiBuilt = false;
 
-    // Sous-contrôleur J1-YO / J2-YO
+    // Sous-contrôleurs (Données, Optimisation, Calendrier)
     private final DataManagementController dataManagementController;
+    private final AlgorithmSettingsController algorithmSettingsController = new AlgorithmSettingsController();
+    private final WeekCalendarCanvas calendarCanvas = new WeekCalendarCanvas();
 
-    // Vues principales (J1-YO : Vue d'ensemble + Données actives + 3 vues squelettes)
+    // Vues principales
     private final VBox overviewView = new VBox(18);
-    private final VBox settingsSkeletonView = new VBox(16);
-    private final VBox planningSkeletonView = new VBox(16);
+    private final VBox settingsView = new VBox(14);
+    private final VBox planningView = new VBox(16);
     private final VBox experimentsSkeletonView = new VBox(16);
+
+    // Contrôles Optimisation & Calendrier
+    private final Label optimizationSummaryLabel = new Label("Aucune optimisation lancée pour cette semaine.");
+    private final ComboBox<String> calendarDoctorCombo = new ComboBox<>();
+    private final ComboBox<String> calendarRoomCombo = new ComboBox<>();
+    private final ComboBox<String> savedVersionsCombo = new ComboBox<>();
+    private final Map<String, Long> doctorLabelToId = new LinkedHashMap<>();
+    private final Map<String, Long> roomLabelToId = new LinkedHashMap<>();
+    private final Map<String, ScheduleSnapshot.Stored> savedVersionByLabel = new LinkedHashMap<>();
+    private boolean updatingCalendarCombos = false;
 
     // En-tête DB & Semaine
     private final Label dbModeBadge = new Label();
@@ -62,15 +81,15 @@ public final class DashboardController {
     private final Label kpiPatientsVal = new Label("0");
     private final Label kpiPatientsSub = new Label("Patients enregistrés");
     private final Label kpiDatasetVal = new Label("DEMO");
-    private final Label kpiDatasetSub = new Label("DemoInstanceFactory");
+    private final Label kpiDatasetSub = new Label("Démonstration");
 
     // Graphique Vue d'ensemble (répartition des demandes Lun-Ven)
     private final AreaChart<String, Number> weeklyActivityChart;
 
-    // Carte bleue Hero (Dataset actif & traçabilité J2-YO)
+    // Carte bleue Hero (Dataset actif)
     private final Label heroWeekBadge = new Label("Sem. —");
     private final Label heroPrimaryTitle = new Label("CHU-DEMO");
-    private final Label heroSubtitle = new Label("Source : DemoInstanceFactory");
+    private final Label heroSubtitle = new Label("Démonstration");
     private final Label heroStatRequests = new Label("0");
     private final Label heroStatSeed = new Label("Démo");
     private final Label heroStatProfile = new Label("DEMO");
@@ -135,41 +154,23 @@ public final class DashboardController {
         contentShell.setTop(buildTopBar());
 
         buildOverviewView();
-        buildSkeletonView(
-                settingsSkeletonView,
-                UiIcons.SLIDERS,
-                "#0B63F6",
-                "Optimisation & Paramètres des 7 Moteurs",
-                "Vue squelette J1-YO — Raccordement prévu en J3-YO (AlgorithmSettingsController)",
-                "• Sélection des 7 méthodes obligatoires (Glouton, Branch & Bound, Hill Climbing, Recuit Simulé, Tabou, Génétique, Mémétique).\n" +
-                "• Réglage des hyperparamètres, de la graine (seed), du budget et des poids de fitness.\n" +
-                "• Validation de plages et génération de l'objet JSONB persisté dans PostgreSQL."
-        );
-        buildSkeletonView(
-                planningSkeletonView,
-                UiIcons.CALENDAR,
-                "#14B8A6",
-                "Planning Hebdomadaire & Calendrier",
-                "Vue squelette J1-YO — Raccordement prévu en J3-YO (WeekCalendarCanvas)",
-                "• Grille hebdomadaire Lundi–Vendredi (08:00–18:00) par pas de 15 minutes (règle D03).\n" +
-                "• Filtrage Vue globale / Par Médecin / Par Salle, affichage des pauses et absences.\n" +
-                "• Code couleur par urgence (URGENT / PRIORITY / ROUTINE), surlignage des conflits et sauvegarde des candidats."
-        );
+        buildSettingsView();
+        buildPlanningView();
         buildSkeletonView(
                 experimentsSkeletonView,
                 UiIcons.LAB,
                 "#7C3AED",
                 "Laboratoire Expérimental & Benchmarks",
-                "Vue squelette J1-YO — Parcours isolé du planning quotidien (raccordement J8-YO)",
-                "• Matrice d'expériences sur 20 graines fixes et tailles croissantes (6, 10, 15, 30, 75, 150 demandes).\n" +
-                "• Comparaison des 7 algorithmes sous budgets identiques : best, moyenne, écart-type, violations, durée et gap.\n" +
-                "• Classement global, Box Plots (quartiles Q1/Q2/Q3), courbes historiques PostgreSQL et export CSV (E46)."
+                "Module disponible prochainement",
+                "• Campagnes d'expériences sur plusieurs graines et tailles d'instances (6, 10, 15, 30, 75, 150 demandes).\n" +
+                "• Comparaison des 7 algorithmes sous budgets identiques : meilleur score, moyenne, écart-type, violations et durée.\n" +
+                "• Classement global, graphiques de convergence et export CSV."
         );
 
         HBox bottomBar = new HBox(12);
         bottomBar.setAlignment(Pos.CENTER_LEFT);
         bottomBar.setStyle("-fx-background-color: #FFFFFF; -fx-padding: 7 24; -fx-border-color: #E6ECF5; -fx-border-width: 1 0 0 0;");
-        Label statusTxt = new Label("Hospital Scheduler • J1–J2 (Core + PostgreSQL + UI)");
+        Label statusTxt = new Label("Hospital Scheduler");
         statusTxt.setStyle("-fx-text-fill: #94A3B8; -fx-font-size: 11px;");
         bottomBar.getChildren().addAll(statusTxt, feedbackBanner);
         contentShell.setBottom(bottomBar);
@@ -178,18 +179,23 @@ public final class DashboardController {
         showView(overviewView, btnOverview);
     }
 
-    // ==================== SIDEBAR BLEU MÉDICAL ====================
+    // ==================== SIDEBAR BLEU MÉDICAL (AUTO-REPLIABLE) ====================
 
-    // [NOTE] Construit la barre de navigation latérale bleue avec le logo et les 5 vues J1-YO.
+    private static final double SIDEBAR_COLLAPSED_WIDTH = 70.0;
+    private static final double SIDEBAR_EXPANDED_WIDTH = 234.0;
+    private Timeline sidebarAnimation;
+
+    // [NOTE] Construit la barre de navigation latérale bleue qui se replie en barre d'icônes et s'ouvre au survol de la souris.
     private VBox buildSidebar() {
         VBox sidebar = new VBox(8);
         sidebar.getStyleClass().add("sidebar");
-        sidebar.setPrefWidth(234);
-        sidebar.setMinWidth(234);
+        sidebar.setPrefWidth(SIDEBAR_COLLAPSED_WIDTH);
+        sidebar.setMinWidth(SIDEBAR_COLLAPSED_WIDTH);
+        sidebar.setMaxWidth(SIDEBAR_COLLAPSED_WIDTH);
 
         HBox brandBox = new HBox(11);
         brandBox.setAlignment(Pos.CENTER_LEFT);
-        brandBox.setPadding(new Insets(0, 6, 16, 6));
+        brandBox.setPadding(new Insets(0, 2, 16, 2));
 
         StackPane logoBadge = UiIcons.kpiBadge(UiIcons.PLUS_CROSS, "rgba(255,255,255,0.20)", "#FFFFFF", 38);
         VBox brandTexts = new VBox(1);
@@ -211,22 +217,61 @@ public final class DashboardController {
 
         btnOverview.setOnAction(e -> showView(overviewView, btnOverview));
         btnData.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
-        btnSettings.setOnAction(e -> showView(settingsSkeletonView, btnSettings));
-        btnCalendar.setOnAction(e -> showView(planningSkeletonView, btnCalendar));
+        btnSettings.setOnAction(e -> showView(settingsView, btnSettings));
+        btnCalendar.setOnAction(e -> showView(planningView, btnCalendar));
         btnExperiments.setOnAction(e -> showView(experimentsSkeletonView, btnExperiments));
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
 
-        Label footerBadge = new Label("J1–J2 • Core + PostgreSQL");
-        footerBadge.setStyle("-fx-text-fill: #BFDBFE; -fx-font-size: 11px; -fx-padding: 8 10;");
-
         sidebar.getChildren().addAll(
                 brandBox, menuLbl,
                 btnOverview, btnData, btnSettings, btnCalendar, btnExperiments,
-                spacer, footerBadge
+                spacer
         );
+
+        // État initial replié (barre d'icônes) -> s'ouvre automatiquement au survol de la souris
+        applySidebarExpanded(sidebar, brandTexts, menuLbl, false, false);
+        sidebar.setOnMouseEntered(e -> applySidebarExpanded(sidebar, brandTexts, menuLbl, true, true));
+        sidebar.setOnMouseExited(e -> applySidebarExpanded(sidebar, brandTexts, menuLbl, false, true));
+
         return sidebar;
+    }
+
+    // [NOTE] Bascule la barre latérale entre mode replié (icônes seules, 70 px) et mode ouvert (texte complet, 234 px).
+    private void applySidebarExpanded(VBox sidebar, VBox brandTexts, Label menuLbl, boolean expanded, boolean animate) {
+        brandTexts.setVisible(expanded);
+        brandTexts.setManaged(expanded);
+        menuLbl.setVisible(expanded);
+        menuLbl.setManaged(expanded);
+
+        for (Button b : List.of(btnOverview, btnData, btnSettings, btnCalendar, btnExperiments)) {
+            if (expanded) {
+                b.setContentDisplay(ContentDisplay.LEFT);
+                b.setAlignment(Pos.CENTER_LEFT);
+            } else {
+                b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+                b.setAlignment(Pos.CENTER);
+            }
+        }
+
+        double targetWidth = expanded ? SIDEBAR_EXPANDED_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+        if (sidebarAnimation != null) {
+            sidebarAnimation.stop();
+        }
+        if (animate) {
+            sidebarAnimation = new Timeline(
+                    new KeyFrame(Duration.millis(160),
+                            new KeyValue(sidebar.prefWidthProperty(), targetWidth),
+                            new KeyValue(sidebar.minWidthProperty(), targetWidth),
+                            new KeyValue(sidebar.maxWidthProperty(), targetWidth))
+            );
+            sidebarAnimation.play();
+        } else {
+            sidebar.setPrefWidth(targetWidth);
+            sidebar.setMinWidth(targetWidth);
+            sidebar.setMaxWidth(targetWidth);
+        }
     }
 
     private void configureNavButton(Button btn, String svgIcon) {
@@ -484,7 +529,248 @@ public final class DashboardController {
         return card;
     }
 
-    // ==================== VUES SQUELETTES J1-YO (J3 / J8) ====================
+    // ==================== VUE 3 : OPTIMISATION ====================
+
+    // [NOTE] Construit l'écran Optimisation : paramètres des algorithmes + bouton de lancement et résumé du résultat.
+    private void buildSettingsView() {
+        VBox launchCard = new VBox(10);
+        launchCard.getStyleClass().add("card");
+        launchCard.setPadding(new Insets(16, 20, 16, 20));
+        VBox.setMargin(launchCard, new Insets(0, 26, 24, 26));
+
+        HBox actions = new HBox(12);
+        actions.setAlignment(Pos.CENTER_LEFT);
+
+        Button runBtn = new Button("Lancer l'Optimisation");
+        runBtn.getStyleClass().add("btn-primary");
+        runBtn.setOnAction(e -> handleRunOptimization());
+
+        Button openCalBtn = new Button("Voir le Calendrier →");
+        openCalBtn.getStyleClass().add("btn-teal");
+        openCalBtn.setOnAction(e -> showView(planningView, btnCalendar));
+
+        actions.getChildren().addAll(runBtn, openCalBtn);
+
+        optimizationSummaryLabel.setWrapText(true);
+        optimizationSummaryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 8 12; -fx-background-radius: 8px;");
+
+        launchCard.getChildren().addAll(actions, optimizationSummaryLabel);
+        settingsView.getChildren().addAll(algorithmSettingsController.getRoot(), launchCard);
+    }
+
+    // ==================== VUE 4 : PLANNING & CALENDRIER ====================
+
+    // [NOTE] Construit l'écran Planning & Calendrier : filtres (Global/Médecin/Salle), légende, sauvegarde candidats et WeekCalendarCanvas.
+    private void buildPlanningView() {
+        planningView.setPadding(new Insets(20, 26, 26, 26));
+
+        VBox headerBox = new VBox(3);
+        Label title = new Label("Planning Hebdomadaire & Calendrier");
+        title.getStyleClass().add("page-title");
+        Label subtitle = new Label("Visualisez les consultations planifiées, filtrez par médecin ou par salle et sauvegardez vos versions.");
+        subtitle.getStyleClass().add("page-subtitle");
+        headerBox.getChildren().addAll(title, subtitle);
+
+        // Barre d'actions + versions sauvegardées
+        VBox toolbarCard = new VBox(12);
+        toolbarCard.getStyleClass().add("card");
+        toolbarCard.setPadding(new Insets(16, 18, 16, 18));
+
+        Button runBtn = new Button("Lancer Optimisation");
+        runBtn.getStyleClass().add("btn-primary");
+        runBtn.setOnAction(e -> handleRunOptimization());
+
+        Button saveCandBtn = new Button("Sauver Candidat");
+        saveCandBtn.getStyleClass().add("btn-success");
+        saveCandBtn.setOnAction(e -> handleSaveCandidate());
+
+        savedVersionsCombo.setPromptText("Versions sauvegardées...");
+        savedVersionsCombo.setPrefWidth(240);
+
+        Button loadCandBtn = new Button("Charger Version");
+        loadCandBtn.getStyleClass().add("btn-soft");
+        loadCandBtn.setOnAction(e -> handleLoadCandidate());
+
+        FlowPane actionRow = new FlowPane(10, 8);
+        actionRow.setAlignment(Pos.CENTER_LEFT);
+        actionRow.getChildren().addAll(runBtn, saveCandBtn, new Label("Historique :"), savedVersionsCombo, loadCandBtn);
+
+        // Barre de filtres + légende
+        Button allBtn = new Button("Vue Globale");
+        allBtn.getStyleClass().add("btn-soft");
+        allBtn.setOnAction(e -> {
+            updatingCalendarCombos = true;
+            calendarDoctorCombo.getSelectionModel().clearSelection();
+            calendarRoomCombo.getSelectionModel().clearSelection();
+            updatingCalendarCombos = false;
+            calendarCanvas.setViewAll();
+        });
+
+        calendarDoctorCombo.setPromptText("Filtrer par médecin...");
+        calendarDoctorCombo.setPrefWidth(210);
+        calendarDoctorCombo.setOnAction(e -> {
+            if (updatingCalendarCombos) return;
+            String sel = calendarDoctorCombo.getValue();
+            if (sel != null && doctorLabelToId.containsKey(sel)) {
+                updatingCalendarCombos = true;
+                calendarRoomCombo.getSelectionModel().clearSelection();
+                updatingCalendarCombos = false;
+                calendarCanvas.setFilterDoctor(doctorLabelToId.get(sel));
+            }
+        });
+
+        calendarRoomCombo.setPromptText("Filtrer par salle...");
+        calendarRoomCombo.setPrefWidth(210);
+        calendarRoomCombo.setOnAction(e -> {
+            if (updatingCalendarCombos) return;
+            String sel = calendarRoomCombo.getValue();
+            if (sel != null && roomLabelToId.containsKey(sel)) {
+                updatingCalendarCombos = true;
+                calendarDoctorCombo.getSelectionModel().clearSelection();
+                updatingCalendarCombos = false;
+                calendarCanvas.setFilterRoom(roomLabelToId.get(sel));
+            }
+        });
+
+        FlowPane filterRow = new FlowPane(10, 8);
+        filterRow.setAlignment(Pos.CENTER_LEFT);
+        filterRow.getChildren().addAll(
+                allBtn,
+                new Label("Médecin :"), calendarDoctorCombo,
+                new Label("Salle :"), calendarRoomCombo
+        );
+
+        HBox legendRow = new HBox(10);
+        legendRow.setAlignment(Pos.CENTER_LEFT);
+        legendRow.getChildren().addAll(
+                createLegendPill("URGENT", "badge-urgent"),
+                createLegendPill("PRIORITY", "badge-priority"),
+                createLegendPill("ROUTINE", "badge-routine"),
+                createLegendPill("! CONFLIT", "badge-conflict")
+        );
+
+        toolbarCard.getChildren().addAll(actionRow, filterRow, legendRow);
+
+        // Carte calendrier
+        VBox calCard = new VBox(10);
+        calCard.getStyleClass().add("card");
+        calCard.setPadding(new Insets(14));
+        ScrollPane calScroll = new ScrollPane(calendarCanvas);
+        calScroll.setFitToWidth(false);
+        calScroll.setPrefHeight(620);
+        calScroll.setStyle("-fx-background-color: transparent;");
+        calScroll.viewportBoundsProperty().addListener((obs, oldB, newB) -> {
+            if (newB != null && newB.getWidth() > 0) {
+                calendarCanvas.resizeWidth(newB.getWidth() - 12.0);
+            }
+        });
+        calCard.getChildren().add(calScroll);
+
+        planningView.getChildren().addAll(headerBox, toolbarCard, calCard);
+    }
+
+    private Label createLegendPill(String text, String styleClass) {
+        Label pill = new Label(text);
+        pill.getStyleClass().add(styleClass);
+        return pill;
+    }
+
+    // [NOTE] Exécute l'algorithme sélectionné (Glouton ou Branch and Bound) sur la semaine active et affiche le résultat.
+    private void handleRunOptimization() {
+        String err = algorithmSettingsController.validateInputs();
+        if (err != null && !err.isEmpty()) {
+            showAlert(Alert.AlertType.WARNING, "Paramètres invalides", err);
+            return;
+        }
+        HospitalWeek week = dataService.getCurrentWeek();
+        OptimizationProblem problem = dataService.getCurrentProblem();
+        if (week == null || problem == null) {
+            setFeedback("Aucune semaine chargée à optimiser.", true);
+            return;
+        }
+
+        ScheduleSnapshot.Algorithm algMeta = algorithmSettingsController.buildAlgorithmMetadata();
+        Optimizer optimizer;
+        if ("greedy.v1".equals(algMeta.code())) {
+            optimizer = new GreedyDemoOptimizer("Glouton");
+        } else if ("bb.v1".equals(algMeta.code())) {
+            optimizer = new BranchAndBoundOptimizer(week.startsOn());
+        } else {
+            showAlert(Alert.AlertType.INFORMATION, "Moteur en attente",
+                    "Le moteur \"" + algMeta.name() + "\" n'est pas encore intégré dans le projet.\n"
+                    + "Il sera raccordé dès réception du module correspondant.\n\n"
+                    + "Vous pouvez déjà exécuter Glouton ou Branch and Bound.");
+            return;
+        }
+
+        try {
+            OptimizationParameters params = algorithmSettingsController.buildOptimizationParameters();
+            FitnessEvaluator evaluator = algorithmSettingsController.buildFitnessEvaluator();
+            Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+            StoppingPolicy policy = algorithmSettingsController.buildStoppingPolicy();
+            RunControl control = new RunControl();
+
+            OptimizationRequest req = new OptimizationRequest(
+                    problem, params, evaluator, initial, Set.of(), policy, control);
+            OptimizationResult result = optimizer.optimize(req, new ProgressListener() {
+                @Override
+                public void onProgress(OptimizationProgress progress) {
+                    // Progression suivie en fin de calcul
+                }
+            });
+
+            dataService.setCurrentResult(result);
+            String summary = String.format(
+                    "%s terminé (%s) • Violations dures : %d • Coût souple : %.2f • Durée : %d ms",
+                    optimizer.getName(),
+                    result.status().name(),
+                    result.bestFitness().hardViolations(),
+                    result.bestFitness().softCost(),
+                    result.wallElapsed().toMillis());
+            optimizationSummaryLabel.setText(summary);
+            setFeedback(summary, result.bestFitness().hardViolations() > 0);
+            showView(planningView, btnCalendar);
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur d'optimisation", ex.getMessage());
+            setFeedback("Erreur d'optimisation : " + ex.getMessage(), true);
+        }
+    }
+
+    // [NOTE] Sauvegarde le planning optimisé courant dans le repository actif (PostgreSQL ou Mémoire).
+    private void handleSaveCandidate() {
+        if (dataService.getCurrentResult() == null) {
+            showAlert(Alert.AlertType.INFORMATION, "Aucun planning", "Lancez d'abord une optimisation avant de sauvegarder un candidat.");
+            return;
+        }
+        try {
+            ScheduleSnapshot.Algorithm alg = algorithmSettingsController.buildAlgorithmMetadata();
+            OptimizationParameters params = algorithmSettingsController.buildOptimizationParameters();
+            String code = "SCH-" + alg.code().replace(".", "-").toUpperCase() + "-" + (System.currentTimeMillis() % 100000);
+            dataService.saveCurrentCandidate(code, alg, algorithmSettingsController.buildParametersJson(), params.seed());
+            setFeedback("Planning candidat sauvegardé : " + code, false);
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur de sauvegarde", ex.getMessage());
+            setFeedback("Erreur sauvegarde candidat : " + ex.getMessage(), true);
+        }
+    }
+
+    // [NOTE] Recharge la version candidate sélectionnée dans la liste déroulante pour l'afficher sur le calendrier.
+    private void handleLoadCandidate() {
+        String sel = savedVersionsCombo.getValue();
+        if (sel == null || !savedVersionByLabel.containsKey(sel)) {
+            setFeedback("Sélectionnez une version sauvegardée à charger.", true);
+            return;
+        }
+        try {
+            dataService.loadSavedSchedule(savedVersionByLabel.get(sel));
+            setFeedback("Version chargée : " + sel, false);
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur de chargement", ex.getMessage());
+            setFeedback("Erreur chargement version : " + ex.getMessage(), true);
+        }
+    }
+
+    // ==================== VUE EN ATTENTE (EXPÉRIENCES) ====================
 
     // [NOTE] Construit une vue squelette propre (Optimisation, Planning ou Expériences) conformément au livrable J1-YO.
     private void buildSkeletonView(VBox container, String iconSvg, String colorHex, String titleText, String badgeText, String details) {
@@ -500,7 +786,7 @@ public final class DashboardController {
         VBox titles = new VBox(2);
         Label title = new Label(titleText);
         title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Livrable J1-YO : écran navigable prêt à être raccordé lors des lots suivants.");
+        Label subtitle = new Label("Module en cours de préparation.");
         subtitle.getStyleClass().add("page-subtitle");
         titles.getChildren().addAll(title, subtitle);
         titleRow.getChildren().addAll(badgeIcon, titles);
@@ -521,8 +807,8 @@ public final class DashboardController {
     // [NOTE] Ouvre la fenêtre de connexion PostgreSQL (URL JDBC, user, password) ou bascule en Mode Mémoire.
     private void showDatabaseDialog() {
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Connexion PostgreSQL (scheduler-persistence)");
-        dialog.setHeaderText("Configurez la connexion JDBC vers PostgreSQL (ex: 127.0.0.1:55432 / project15_dev).");
+        dialog.setTitle("Connexion PostgreSQL");
+        dialog.setHeaderText("Configurez la connexion à la base de données PostgreSQL.");
 
         ButtonType connectBtnType = new ButtonType("Tester & Connecter", ButtonBar.ButtonData.OK_DONE);
         ButtonType offlineBtnType = new ButtonType("Mode Mémoire (Hors-ligne)", ButtonBar.ButtonData.OTHER);
@@ -534,7 +820,7 @@ public final class DashboardController {
         TextField userField = new TextField(current.getUser());
         PasswordField passField = new PasswordField();
         passField.setText(current.getPassword());
-        passField.setPromptText("Mot de passe POSTGRES_PASSWORD (.env)");
+        passField.setPromptText("Mot de passe de la base de données");
 
         GridPane grid = new GridPane();
         grid.setHgap(12);
@@ -639,12 +925,19 @@ public final class DashboardController {
             kpiPatientsVal.setText(String.valueOf(week.patients().size()));
             kpiPatientsSub.setText(week.specialties().size() + " spécialités • " + week.equipment().size() + " équipements");
 
+            String friendlySource = meta.source();
+            if ("DemoInstanceFactory".equals(friendlySource)) {
+                friendlySource = "Démonstration";
+            } else if ("InstanceGenerator".equals(friendlySource)) {
+                friendlySource = "Générateur";
+            }
+
             kpiDatasetVal.setText(meta.profile());
-            kpiDatasetSub.setText(meta.source() + (meta.seed() != null ? " • seed=" + meta.seed() : ""));
+            kpiDatasetSub.setText(friendlySource + (meta.seed() != null ? " • graine " + meta.seed() : ""));
 
             heroWeekBadge.setText("Sem. " + week.startsOn().format(SHORT_DATE_FMT));
             heroPrimaryTitle.setText(week.hospital().name());
-            heroSubtitle.setText(week.hospital().code() + " • Source : " + meta.source());
+            heroSubtitle.setText(week.hospital().code() + " • " + friendlySource);
             heroStatRequests.setText(String.valueOf(totalReqs));
             heroStatSeed.setText(meta.seed() == null ? "Démo" : String.valueOf(meta.seed()));
             heroStatProfile.setText(meta.profile());
@@ -653,6 +946,49 @@ public final class DashboardController {
         refreshOverviewChart(week);
         refreshOverviewRequestsList(week);
         refreshOverviewDoctors(week);
+        refreshCalendarView(week);
+    }
+
+    // [NOTE] Met à jour les filtres Médecin/Salle, la liste des candidats sauvegardés et redessine le calendrier.
+    private void refreshCalendarView(HospitalWeek week) {
+        if (week == null) return;
+        OptimizationProblem problem = dataService.getCurrentProblem();
+
+        updatingCalendarCombos = true;
+        doctorLabelToId.clear();
+        calendarDoctorCombo.getItems().clear();
+        if (problem != null) {
+            for (com.hospitalscheduler.model.Doctor doc : problem.getDoctors()) {
+                String lbl = doc.getName() + " (" + doc.getSpecialty() + ")";
+                doctorLabelToId.put(lbl, doc.getId());
+                calendarDoctorCombo.getItems().add(lbl);
+            }
+        }
+
+        roomLabelToId.clear();
+        calendarRoomCombo.getItems().clear();
+        if (problem != null) {
+            for (com.hospitalscheduler.model.Room rm : problem.getRooms()) {
+                String lbl = rm.getName();
+                roomLabelToId.put(lbl, rm.getId());
+                calendarRoomCombo.getItems().add(lbl);
+            }
+        }
+
+        savedVersionByLabel.clear();
+        savedVersionsCombo.getItems().clear();
+        for (ScheduleSnapshot.Stored st : dataService.getSavedSchedules()) {
+            String lbl = st.snapshot().code() + " (" + st.snapshot().algorithm().name() + ")";
+            savedVersionByLabel.put(lbl, st);
+            savedVersionsCombo.getItems().add(lbl);
+        }
+        updatingCalendarCombos = false;
+
+        calendarCanvas.setWeekContext(
+                week.startsOn(),
+                problem,
+                dataService.getCurrentSchedule(),
+                algorithmSettingsController.buildFitnessEvaluator());
     }
 
     // [NOTE] Alimente le graphique AreaChart de répartition des demandes par jour (Lun–Ven).

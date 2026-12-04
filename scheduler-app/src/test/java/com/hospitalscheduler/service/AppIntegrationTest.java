@@ -6,6 +6,9 @@ import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.*;
 import com.hospitalscheduler.repository.HospitalWeek;
+import com.hospitalscheduler.repository.ScheduleSnapshot;
+import com.hospitalscheduler.ui.AlgorithmSettingsController;
+import com.hospitalscheduler.ui.WeekCalendarCanvas;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -15,8 +18,11 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -262,6 +268,82 @@ class AppIntegrationTest {
         // 5. Suppression
         service.removeRequest(reloadedReq);
         assertEquals(6, service.getRequests().size());
+    }
+
+    // [NOTE] Vérifie J3-YO : exécution Glouton + DefaultFitnessEvaluator + sauvegarde/rechargement candidat.
+    @Test
+    void j3GreedyOptimizerProducesFeasibleScheduleAndSavesCandidate() {
+        HospitalDataService service = new HospitalDataService();
+        OptimizationProblem problem = service.getCurrentProblem();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
+        Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+        OptimizationParameters params = new OptimizationParameters(42L, 100);
+        StoppingPolicy policy = new StoppingPolicy(100, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
+
+        OptimizationRequest req = new OptimizationRequest(
+                problem, params, evaluator, initial, Set.of(), policy, new RunControl());
+        GreedyDemoOptimizer greedy = new GreedyDemoOptimizer("Glouton");
+        OptimizationResult result = greedy.optimize(req, p -> {});
+
+        assertEquals(6, result.bestSchedule().getAppointments().size());
+        assertEquals(0, result.bestFitness().hardViolations());
+        assertEquals(OptimizationStatus.FEASIBLE, result.status());
+
+        service.setCurrentResult(result);
+        ScheduleSnapshot.Algorithm alg = new ScheduleSnapshot.Algorithm("greedy.v1", "Greedy", "1");
+        ScheduleSnapshot.StoredResult saved = service.saveCurrentCandidate("SCH-GREEDY-J3", alg, "{\"maxIterations\":100}", 42L);
+        assertNotNull(saved);
+        assertEquals(1, service.getSavedSchedules().size());
+
+        service.loadSavedSchedule(service.getSavedSchedules().get(0));
+        assertEquals(6, service.getCurrentSchedule().getAppointments().size());
+        assertEquals(0, service.getCurrentFitness().hardViolations());
+    }
+
+    // [NOTE] Vérifie J3-YO : intégration directe avec le vrai BranchAndBoundOptimizer de scheduler-optimizers.
+    @Test
+    void j3BranchAndBoundOptimizerIntegratesCleanlyWithDemoWeek() {
+        HospitalDataService service = new HospitalDataService();
+        OptimizationProblem problem = service.getCurrentProblem();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(1.0, 1.0, 1.0);
+        Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+        OptimizationParameters params = new OptimizationParameters(42L, 5000);
+        StoppingPolicy policy = new StoppingPolicy(5000, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
+
+        OptimizationRequest req = new OptimizationRequest(
+                problem, params, evaluator, initial, Set.of(), policy, new RunControl());
+        BranchAndBoundOptimizer bb = new BranchAndBoundOptimizer(service.getCurrentWeek().startsOn());
+        OptimizationResult result = bb.optimize(req, p -> {});
+
+        assertEquals(6, result.bestSchedule().getAppointments().size());
+        assertEquals(0, result.bestFitness().hardViolations());
+        assertTrue(result.status() == OptimizationStatus.OPTIMAL || result.status() == OptimizationStatus.FEASIBLE);
+    }
+
+    // [NOTE] Vérifie J3-YO : conversion coordonnées pixel <-> créneau (15 min), bornes de semaine et validation des paramètres invalides.
+    @Test
+    void j3CalendarCoordinateMappingBoundsAndParameterValidation() {
+        LocalDate monday = LocalDate.of(2026, 11, 23);
+        double canvasW = 1080.0;
+
+        // Aller-retour exact Mercredi (jour 2) à 10:30
+        double xWed = WeekCalendarCanvas.dayToX(2, canvasW) + 10.0;
+        double y1030 = WeekCalendarCanvas.timeToY(LocalTime.of(10, 30)) + 2.0;
+        LocalDateTime decoded = WeekCalendarCanvas.pixelToDateTime(monday, canvasW, xWed, y1030);
+        assertEquals(LocalDateTime.of(2026, 11, 25, 10, 30), decoded);
+
+        // Hors bornes (colonne horaire à gauche, au-dessus de l'en-tête, après 18:00, au-delà de vendredi)
+        assertNull(WeekCalendarCanvas.pixelToDateTime(monday, canvasW, 10.0, y1030));
+        assertNull(WeekCalendarCanvas.pixelToDateTime(monday, canvasW, xWed, 10.0));
+        assertNull(WeekCalendarCanvas.pixelToDateTime(monday, canvasW, xWed, WeekCalendarCanvas.timeToY(LocalTime.of(18, 0)) + 5.0));
+        assertNull(WeekCalendarCanvas.pixelToDateTime(monday, canvasW, canvasW + 50.0, y1030));
+
+        // Validation des paramètres invalides (AlgorithmSettingsController)
+        assertFalse(AlgorithmSettingsController.validateParameters("abc", "Glouton", "100", "0.95", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "0", "0.95", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100", "1.0", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Algorithme Génétique", "100", "0.95", "1.5").isEmpty());
+        assertEquals("", AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100.0", "0.95", "0.05"));
     }
 
     // [NOTE] Helper local de test pour vérifier qu'un planning témoin généré n'a aucun conflit dur.

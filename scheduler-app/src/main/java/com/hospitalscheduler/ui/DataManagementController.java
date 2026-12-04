@@ -86,7 +86,7 @@ public final class DataManagementController {
         VBox headerBox = new VBox(3);
         Label title = new Label("Gestion des Données Hospitalières");
         title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Tables synchronisées avec HospitalWeek, import/export JSON v1, formulaires création/édition et générateur tracé.");
+        Label subtitle = new Label("Consultation, création, modification, génération et import/export des données de la semaine.");
         subtitle.getStyleClass().add("page-subtitle");
         headerBox.getChildren().addAll(title, subtitle);
 
@@ -124,7 +124,7 @@ public final class DataManagementController {
         card.getStyleClass().add("card");
         card.setPadding(new Insets(16, 18, 14, 18));
 
-        Label genTitle = new Label("Générateur d'Instance Reproductible (0..150) & Import / Export JSON v1");
+        Label genTitle = new Label("Générateur d'Instances & Import / Export JSON");
         genTitle.getStyleClass().add("card-title");
 
         genSizeSpinner.setEditable(true);
@@ -460,15 +460,18 @@ public final class DataManagementController {
         roomTable.getItems().setAll(dataService.getRooms());
         patientTable.getItems().setAll(dataService.getPatients());
 
-        // Traçabilité visible du dataset / générateur (J2-YO)
+        // Informations du jeu de données actif
         HospitalWeekJsonCodec.DatasetMetadata meta = dataService.getLastDatasetMetadata();
-        String seedStr = meta.seed() == null ? "N/A" : String.valueOf(meta.seed());
-        String witnessStr = (dataService.getLastWitnessSchedule() != null && !dataService.getLastWitnessSchedule().getAppointments().isEmpty())
-                ? " | Témoin contrôle=" + dataService.getLastWitnessSchedule().getAppointments().size() + " rdv"
-                : "";
+        String friendlySource = meta.source();
+        if ("DemoInstanceFactory".equals(friendlySource)) {
+            friendlySource = "Démonstration";
+        } else if ("InstanceGenerator".equals(friendlySource)) {
+            friendlySource = "Générateur";
+        }
+        String seedStr = meta.seed() == null ? "—" : String.valueOf(meta.seed());
         generatorTraceLabel.setText(String.format(
-                "Traçabilité dataset actif : source=%s | demandes=%d | graine=%s | profil=%s%s",
-                meta.source(), week.requests().size(), seedStr, meta.profile(), witnessStr));
+                "Jeu actif : %s • %d demandes • Graine : %s • Profil : %s",
+                friendlySource, week.requests().size(), seedStr, meta.profile()));
 
         String prevSpec = specialtyCombo.getValue();
         List<String> specCodes = new ArrayList<>();
@@ -598,37 +601,37 @@ public final class DataManagementController {
         try {
             seed = Long.parseLong(genSeedField.getText().trim());
         } catch (NumberFormatException e) {
-            setFormMessage("Erreur : la graine (seed) doit être un entier valide (long).", true);
+            setFormMessage("Erreur : la graine doit être un nombre entier valide.", true);
             return;
         }
         exitEditMode();
         dataService.generateInstance(size, seed, genProfileCombo.getValue());
-        setFormMessage("Instance générée (taille=" + size + ", seed=" + seed + ", profil=" + genProfileCombo.getValue() + ").", false);
+        setFormMessage("Instance générée (" + size + " demandes, graine " + seed + ", profil " + genProfileCombo.getValue() + ").", false);
     }
 
-    // [NOTE] Ouvre un FileChooser pour sauvegarder la semaine courante en JSON v1 sur le PC.
+    // [NOTE] Ouvre un FileChooser pour sauvegarder la semaine courante en JSON sur le PC.
     private void handleExportJson() {
-        FileChooser chooser = createJsonFileChooser("Exporter la semaine au format JSON v1");
+        FileChooser chooser = createJsonFileChooser("Exporter la semaine (JSON)");
         chooser.setInitialFileName("hospital-week-" + dataService.getCurrentWeek().startsOn() + ".json");
         File file = chooser.showSaveDialog(rootNode.getScene().getWindow());
         if (file == null) return;
         try {
             dataService.exportCurrentWeekToJson(file.toPath());
-            setFormMessage("Export JSON v1 réussi : " + file.getName(), false);
+            setFormMessage("Export JSON réussi : " + file.getName(), false);
         } catch (Exception ex) {
             setFormMessage("Erreur export JSON : " + ex.getMessage(), true);
         }
     }
 
-    // [NOTE] Ouvre un FileChooser pour importer un fichier JSON v1 (ex: datasets/demo-6.json) dans l'application.
+    // [NOTE] Ouvre un FileChooser pour importer un fichier JSON dans l'application.
     private void handleImportJson() {
-        FileChooser chooser = createJsonFileChooser("Importer un jeu de données JSON v1");
+        FileChooser chooser = createJsonFileChooser("Importer une semaine (JSON)");
         File file = chooser.showOpenDialog(rootNode.getScene().getWindow());
         if (file == null) return;
         try {
             exitEditMode();
             HospitalWeekJsonCodec.VersionedDataset loaded = dataService.importWeekFromJson(file.toPath());
-            setFormMessage("Import JSON v" + loaded.schemaVersion() + " réussi (" + loaded.week().requests().size() + " demandes).", false);
+            setFormMessage("Import JSON réussi (" + loaded.week().requests().size() + " demandes).", false);
         } catch (Exception ex) {
             setFormMessage("Erreur import JSON : " + ex.getMessage(), true);
         }

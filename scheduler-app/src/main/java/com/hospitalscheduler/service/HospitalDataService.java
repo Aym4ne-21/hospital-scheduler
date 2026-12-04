@@ -319,7 +319,7 @@ public final class HospitalDataService {
         }
         if (durationMinutes < 15 || durationMinutes > 1440 || durationMinutes % 15 != 0) {
             throw new IllegalArgumentException(
-                    "Durée invalide (" + durationMinutes + " min) : doit être un multiple de 15 minutes entre 15 et 1440 min (règle D03).");
+                    "Durée invalide (" + durationMinutes + " min) : doit être un multiple de 15 minutes entre 15 et 1440 min.");
         }
         if (availabilityWindow == null) {
             throw new IllegalArgumentException("Une fenêtre de disponibilité patient est obligatoire.");
@@ -332,7 +332,7 @@ public final class HospitalDataService {
         LocalDateTime endLocal = LocalDateTime.ofInstant(availabilityWindow.endsAt(), currentWeek.hospital().timeZone());
         if (startLocal.getMinute() % 15 != 0 || endLocal.getMinute() % 15 != 0
                 || startLocal.getSecond() != 0 || endLocal.getSecond() != 0) {
-            throw new IllegalArgumentException("Les bornes de la fenêtre doivent être alignées sur la grille de 15 minutes (règle D03).");
+            throw new IllegalArgumentException("Les bornes de la fenêtre doivent être alignées sur la grille de 15 minutes.");
         }
         long windowMinutes = Duration.between(availabilityWindow.startsAt(), availabilityWindow.endsAt()).toMinutes();
         if (windowMinutes < durationMinutes) {
