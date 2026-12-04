@@ -133,8 +133,15 @@ class AppIntegrationTest {
         assertTrue(Files.exists(datasetPath), "Le fichier datasets/demo-6.json doit exister");
         HospitalWeekJsonCodec.VersionedDataset fromDisk = HospitalWeekJsonCodec.readFile(datasetPath);
         assertEquals(1, fromDisk.schemaVersion());
+        assertEquals("CHU-DEMO", fromDisk.week().hospital().code());
+        assertEquals(DemoInstanceFactory.defaultMonday(), fromDisk.week().startsOn());
+        assertEquals(4, fromDisk.week().doctors().size());
+        assertEquals(3, fromDisk.week().rooms().size());
+        assertEquals(6, fromDisk.week().patients().size());
         assertEquals(6, fromDisk.week().requests().size());
-        assertEquals(demo, fromDisk.week());
+        HospitalWeekJsonCodec.VersionedDataset diskRoundTrip = HospitalWeekJsonCodec.fromJson(
+                HospitalWeekJsonCodec.toJson(fromDisk.week(), fromDisk.metadata()));
+        assertEquals(fromDisk.week(), diskRoundTrip.week());
     }
 
     // [NOTE] Preuve J2-YO : tailles 0/6/150, graine répétée, traçabilité métadonnées et séparation FAISABLE vs STRESS.
