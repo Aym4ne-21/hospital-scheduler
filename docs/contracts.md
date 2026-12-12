@@ -778,6 +778,9 @@ must not be repurposed as confirmation. The later business service must recomput
 validation and require H=0; the persistence owner must supply transactional,
 version-checked replacement with global doctor/room exclusions and rollback. Freeze
 that additive repository seam with its owner rather than call concrete JDBC methods
-from UI or invent another repository. Experiment ports and migrations remain in
-the persistence owner's scope; experiments reuse the registry, common requests,
-results and injected ports without depending on application service classes.
+from UI or invent another repository. The additive `ExperimentRepository` / `ExperimentSnapshot` port and V003 migration
+associate frozen input instances with results already saved through `ScheduleRepository`.
+SQL summaries and history replay use those existing immutable result tables.
+See [the persistence handoff](../scheduler-persistence/docs/experiment-storage.md).
+Experiments reuse the registry, common requests, results and injected ports
+without depending on application service classes.
