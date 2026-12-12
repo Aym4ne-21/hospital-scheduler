@@ -49,9 +49,10 @@ public final class DashboardController {
     private final HospitalDataService dataService;
     private boolean uiBuilt = false;
 
-    // Sous-contrôleurs (Données, Optimisation, Calendrier)
+    // Sous-contrôleurs (Données, Optimisation, Exécutions en direct, Calendrier)
     private final DataManagementController dataManagementController;
     private final AlgorithmSettingsController algorithmSettingsController = new AlgorithmSettingsController();
+    private final LiveRunController liveRunController;
     private final WeekCalendarCanvas calendarCanvas = new WeekCalendarCanvas();
 
     // Vues principales
@@ -116,6 +117,11 @@ public final class DashboardController {
     public DashboardController(HospitalDataService dataService) {
         this.dataService = (dataService != null) ? dataService : new HospitalDataService();
         this.dataManagementController = new DataManagementController(this.dataService);
+        this.liveRunController = new LiveRunController(
+                this.dataService,
+                this.algorithmSettingsController,
+                () -> showView(planningView, btnCalendar),
+                msg -> setFeedback(msg, false));
 
         CategoryAxis xWeek = new CategoryAxis();
         NumberAxis yWeek = new NumberAxis();
@@ -146,6 +152,11 @@ public final class DashboardController {
             initialize();
         }
         return mainLayout;
+    }
+
+    // [NOTE] Arrête les exécutions en arrière-plan lors de la fermeture de la fenêtre principale.
+    public void shutdown() {
+        liveRunController.shutdown();
     }
 
     // [NOTE] Assemble la structure principale : barre latérale bleue à gauche + contenu (topbar, vue active, pied de page) à droite.
@@ -534,31 +545,11 @@ public final class DashboardController {
 
     // ==================== VUE 3 : OPTIMISATION ====================
 
-    // [NOTE] Construit l'écran Optimisation : paramètres des algorithmes + bouton de lancement et résumé du résultat.
+    // [NOTE] Construit l'écran Optimisation : paramètres des algorithmes + panneau Live Runs (LineChart, course parallèle, Pause/Resume/Stop).
     private void buildSettingsView() {
-        VBox launchCard = new VBox(10);
-        launchCard.getStyleClass().add("card");
-        launchCard.setPadding(new Insets(16, 20, 16, 20));
-        VBox.setMargin(launchCard, new Insets(0, 26, 24, 26));
-
-        HBox actions = new HBox(12);
-        actions.setAlignment(Pos.CENTER_LEFT);
-
-        Button runBtn = new Button("Lancer l'Optimisation");
-        runBtn.getStyleClass().add("btn-primary");
-        runBtn.setOnAction(e -> handleRunOptimization());
-
-        Button openCalBtn = new Button("Voir le Calendrier →");
-        openCalBtn.getStyleClass().add("btn-teal");
-        openCalBtn.setOnAction(e -> showView(planningView, btnCalendar));
-
-        actions.getChildren().addAll(runBtn, openCalBtn);
-
-        optimizationSummaryLabel.setWrapText(true);
-        optimizationSummaryLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 8 12; -fx-background-radius: 8px;");
-
-        launchCard.getChildren().addAll(actions, optimizationSummaryLabel);
-        settingsView.getChildren().addAll(algorithmSettingsController.getRoot(), launchCard);
+        settingsView.getChildren().addAll(
+                algorithmSettingsController.getRoot(),
+                liveRunController.getRoot());
     }
 
     // ==================== VUE 4 : PLANNING & CALENDRIER ====================
