@@ -49,20 +49,21 @@ public final class DashboardController {
     private final HospitalDataService dataService;
     private boolean uiBuilt = false;
 
-    // Sous-contrôleurs (Données, Optimisation, Exécutions en direct, Calendrier)
+    // Sous-contrôleurs (Données, Optimisation, Exécutions en direct, Calendrier, Labo)
     private final DataManagementController dataManagementController;
     private final AlgorithmSettingsController algorithmSettingsController = new AlgorithmSettingsController();
     private final LiveRunController liveRunController;
+    private final ExperimentLabController experimentLabController;
     private final WeekCalendarCanvas calendarCanvas = new WeekCalendarCanvas();
 
     // Vues principales
     private final VBox overviewView = new VBox(18);
     private final VBox settingsView = new VBox(14);
     private final VBox planningView = new VBox(16);
-    private final VBox experimentsSkeletonView = new VBox(16);
 
     // Contrôles Optimisation & Calendrier
     private final Label optimizationSummaryLabel = new Label("Aucune optimisation lancée pour cette semaine.");
+    private final Label dragScoreBanner = new Label("Cliquez sur un rendez-vous pour le sélectionner, glissez-déposez pour tester un déplacement.");
     private final ComboBox<String> calendarDoctorCombo = new ComboBox<>();
     private final ComboBox<String> calendarRoomCombo = new ComboBox<>();
     private final ComboBox<String> savedVersionsCombo = new ComboBox<>();
@@ -122,6 +123,7 @@ public final class DashboardController {
                 this.algorithmSettingsController,
                 () -> showView(planningView, btnCalendar),
                 msg -> setFeedback(msg, false));
+        this.experimentLabController = new ExperimentLabController(this.dataService);
 
         CategoryAxis xWeek = new CategoryAxis();
         NumberAxis yWeek = new NumberAxis();
@@ -170,16 +172,6 @@ public final class DashboardController {
         buildOverviewView();
         buildSettingsView();
         buildPlanningView();
-        buildSkeletonView(
-                experimentsSkeletonView,
-                UiIcons.LAB,
-                "#7C3AED",
-                "Laboratoire Expérimental & Benchmarks",
-                "Module disponible prochainement",
-                "• Campagnes d'expériences sur plusieurs graines et tailles d'instances (6, 10, 15, 30, 75, 150 demandes).\n" +
-                "• Comparaison des 7 algorithmes sous budgets identiques : meilleur score, moyenne, écart-type, violations et durée.\n" +
-                "• Classement global, graphiques de convergence et export CSV."
-        );
 
         HBox bottomBar = new HBox(12);
         bottomBar.setAlignment(Pos.CENTER_LEFT);
@@ -233,7 +225,7 @@ public final class DashboardController {
         btnData.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
         btnSettings.setOnAction(e -> showView(settingsView, btnSettings));
         btnCalendar.setOnAction(e -> showView(planningView, btnCalendar));
-        btnExperiments.setOnAction(e -> showView(experimentsSkeletonView, btnExperiments));
+        btnExperiments.setOnAction(e -> showView(experimentLabController.getRoot(), btnExperiments));
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
@@ -640,10 +632,44 @@ public final class DashboardController {
                 createLegendPill("URGENT", "badge-urgent"),
                 createLegendPill("PRIORITY", "badge-priority"),
                 createLegendPill("ROUTINE", "badge-routine"),
-                createLegendPill("! CONFLIT", "badge-conflict")
+                createLegendPill("! CONFLIT (cadre rouge)", "badge-urgent")
         );
 
-        toolbarCard.getChildren().addAll(actionRow, filterRow, legendRow);
+        // Barre Démo Staff : Verrouillage, Absence Médecin, Arrivée Urgente, Impression Fiche Patient
+        Button lockToggleBtn = new Button("Verrouiller / Déverrouiller");
+        lockToggleBtn.getStyleClass().add("btn-soft");
+        lockToggleBtn.setOnAction(e -> handleToggleLockSelected());
+
+        Button absenceBtn = new Button("Simuler Absence Médecin");
+        absenceBtn.getStyleClass().add("btn-amber");
+        absenceBtn.setOnAction(e -> handleSimulateDoctorAbsence());
+
+        Button urgentBtn = new Button("Arrivée Urgente");
+        urgentBtn.getStyleClass().add("btn-danger");
+        urgentBtn.setOnAction(e -> handleSimulateUrgentArrival());
+
+        Button printSlipBtn = new Button("Imprimer Fiche Patient");
+        printSlipBtn.getStyleClass().add("btn-teal");
+        printSlipBtn.setOnAction(e -> handlePrintSelectedSlip());
+
+        FlowPane staffDemoRow = new FlowPane(10, 8, lockToggleBtn, absenceBtn, urgentBtn, printSlipBtn);
+        staffDemoRow.setAlignment(Pos.CENTER_LEFT);
+
+        dragScoreBanner.setWrapText(true);
+        dragScoreBanner.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 7 12; -fx-background-radius: 8px;");
+
+        toolbarCard.getChildren().addAll(actionRow, filterRow, staffDemoRow, legendRow, dragScoreBanner);
+
+        // Branchement Glisser-Déposer (Drag-and-Drop) et sélection sur le calendrier
+        calendarCanvas.setOnAppointmentSelected(appt -> {
+            if (appt != null) {
+                boolean locked = dataService.isLocked(appt.getRequest().getId());
+                dragScoreBanner.setText("Sélectionné : " + appt.getRequest().getPatient().getName()
+                        + " (" + appt.getDoctor().getName() + " • " + appt.getRoom().getName() + ") "
+                        + (locked ? "[VERROUILLÉ]" : "[Déplaçable par glisser-déposer]"));
+            }
+        });
+        calendarCanvas.setOnAppointmentDropped((appt, targetStart) -> handleAppointmentDrop(appt, targetStart));
 
         // Carte calendrier
         VBox calCard = new VBox(10);
@@ -770,36 +796,203 @@ public final class DashboardController {
         }
     }
 
-    // ==================== VUE EN ATTENTE (EXPÉRIENCES) ====================
+    // ==================== DÉMO STAFF : DRAG-AND-DROP, VERROUS, IMPRÉVUS & IMPRESSION ====================
 
-    // [NOTE] Construit une vue squelette propre (Optimisation, Planning ou Expériences) conformément au livrable J1-YO.
-    private void buildSkeletonView(VBox container, String iconSvg, String colorHex, String titleText, String badgeText, String details) {
-        container.setPadding(new Insets(22, 26, 26, 26));
+    // [NOTE] Gère le dépôt d'un rendez-vous déplacé sur le calendrier et affiche immédiatement le score avant/après.
+    private void handleAppointmentDrop(com.hospitalscheduler.model.Appointment appt, LocalDateTime targetStart) {
+        try {
+            FitnessEvaluator evaluator = algorithmSettingsController.buildFitnessEvaluator();
+            HospitalDataService.MoveOutcome outcome =
+                    dataService.moveAppointment(appt.getRequest().getId(), targetStart, evaluator);
+            if (!outcome.moved()) return;
 
-        VBox card = new VBox(14);
-        card.getStyleClass().add("card");
-        card.setPadding(new Insets(24));
+            FitnessBreakdown before = outcome.before();
+            FitnessBreakdown after = outcome.after();
+            String msg = String.format(
+                    Locale.US,
+                    "Déplacement %s → %s | Violations : %d → %d | Coût souple : %.2f → %.2f",
+                    appt.getRequest().getPatient().getName(),
+                    targetStart.format(WIN_FMT),
+                    before.hardViolations(), after.hardViolations(),
+                    before.softCost(), after.softCost());
+            dragScoreBanner.setText(msg);
+            setFeedback(msg, after.hardViolations() > 0);
+        } catch (RuntimeException ex) {
+            dragScoreBanner.setText("Déplacement impossible : " + ex.getMessage());
+            setFeedback(ex.getMessage(), true);
+        }
+    }
 
-        HBox titleRow = new HBox(12);
-        titleRow.setAlignment(Pos.CENTER_LEFT);
-        StackPane badgeIcon = UiIcons.kpiBadge(iconSvg, colorHex, "#FFFFFF", 44);
-        VBox titles = new VBox(2);
-        Label title = new Label(titleText);
-        title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Module en cours de préparation.");
-        subtitle.getStyleClass().add("page-subtitle");
-        titles.getChildren().addAll(title, subtitle);
-        titleRow.getChildren().addAll(badgeIcon, titles);
+    // [NOTE] Verrouille ou déverrouille le rendez-vous actuellement sélectionné dans le calendrier.
+    private void handleToggleLockSelected() {
+        com.hospitalscheduler.model.Appointment sel = calendarCanvas.getSelectedAppointment();
+        if (sel == null) {
+            showAlert(Alert.AlertType.INFORMATION, "Aucun rendez-vous sélectionné",
+                    "Cliquez d'abord sur un rendez-vous dans le calendrier pour le verrouiller ou le déverrouiller.");
+            return;
+        }
+        boolean nowLocked = dataService.toggleLock(sel.getRequest().getId());
+        String state = nowLocked ? "verrouillé (protégé lors des replanifications)" : "déverrouillé";
+        String msg = "Rendez-vous de " + sel.getRequest().getPatient().getName() + " " + state + ".";
+        dragScoreBanner.setText(msg);
+        setFeedback(msg, false);
+    }
 
-        Label badge = new Label(badgeText);
-        badge.setStyle("-fx-background-color: #EFF6FF; -fx-text-fill: #0B63F6; -fx-font-weight: bold; -fx-padding: 5 12; -fx-background-radius: 14px; -fx-font-size: 11.5px;");
+    // [NOTE] Ouvre une boîte de dialogue pour déclarer l'absence d'un médecin et replanifier en préservant les verrous.
+    private void handleSimulateDoctorAbsence() {
+        HospitalWeek week = dataService.getCurrentWeek();
+        if (week == null || dataService.getCurrentSchedule().getAppointments().isEmpty()) {
+            showAlert(Alert.AlertType.INFORMATION, "Aucun planning",
+                    "Lancez d'abord une optimisation avant de simuler une absence médecin.");
+            return;
+        }
 
-        Label desc = new Label(details);
-        desc.setWrapText(true);
-        desc.setStyle("-fx-font-size: 13px; -fx-text-fill: #475569; -fx-line-spacing: 5px;");
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Simuler une Absence Médecin");
+        dialog.setHeaderText("Déclarez un médecin absent sur un jour pour replanifier en conservant les verrous.");
 
-        card.getChildren().addAll(titleRow, badge, desc);
-        container.getChildren().add(card);
+        ComboBox<String> docCombo = new ComboBox<>();
+        Map<String, String> labelToCode = new LinkedHashMap<>();
+        for (HospitalWeek.Doctor d : week.doctors()) {
+            String lbl = d.displayName() + " (" + d.code() + ")";
+            labelToCode.put(lbl, d.code());
+            docCombo.getItems().add(lbl);
+        }
+        if (!docCombo.getItems().isEmpty()) docCombo.setValue(docCombo.getItems().get(0));
+
+        ComboBox<String> dayCombo = new ComboBox<>();
+        dayCombo.getItems().addAll("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi");
+        dayCombo.setValue("Lundi");
+
+        GridPane grid = new GridPane();
+        grid.setHgap(12);
+        grid.setVgap(10);
+        grid.setPadding(new Insets(14));
+        grid.add(new Label("Médecin absent :"), 0, 0);
+        grid.add(docCombo, 1, 0);
+        grid.add(new Label("Jour d'absence :"), 0, 1);
+        grid.add(dayCombo, 1, 1);
+
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+
+        Optional<ButtonType> choice = dialog.showAndWait();
+        if (choice.isPresent() && choice.get() == ButtonType.OK && docCombo.getValue() != null) {
+            try {
+                String docCode = labelToCode.get(docCombo.getValue());
+                int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
+                Optimizer rescheduler = new SimulatedAnnealingOptimizer(
+                        algorithmSettingsController.buildCoolingSchedule(),
+                        algorithmSettingsController.isSaAutoCalibrateEnabled(),
+                        algorithmSettingsController.isSaReheatingEnabled());
+                HospitalDataService.RescheduleOutcome out = dataService.rescheduleDoctorAbsence(
+                        docCode, dayIdx, rescheduler,
+                        algorithmSettingsController.buildOptimizationParameters(),
+                        algorithmSettingsController.buildFitnessEvaluator(),
+                        algorithmSettingsController.buildStoppingPolicy());
+                String msg = String.format(
+                        Locale.US,
+                        "Replanification Absence (%s, %s) : %d rendez-vous modifiés • %d verrou(s) préservé(s) • Violations : %d • Coût : %.2f",
+                        docCode, dayCombo.getValue(), out.changedBookings(), out.preservedLocks(),
+                        out.result().bestFitness().hardViolations(), out.result().bestFitness().softCost());
+                dragScoreBanner.setText(msg);
+                setFeedback(msg, out.result().bestFitness().hardViolations() > 0);
+            } catch (RuntimeException ex) {
+                showAlert(Alert.AlertType.ERROR, "Erreur de replanification", ex.getMessage());
+            }
+        }
+    }
+
+    // [NOTE] Ouvre une boîte de dialogue pour insérer une arrivée urgente et replanifier en préservant les verrous.
+    private void handleSimulateUrgentArrival() {
+        HospitalWeek week = dataService.getCurrentWeek();
+        if (week == null || dataService.getCurrentSchedule().getAppointments().isEmpty()) {
+            showAlert(Alert.AlertType.INFORMATION, "Aucun planning",
+                    "Lancez d'abord une optimisation avant d'ajouter une arrivée urgente.");
+            return;
+        }
+
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Insérer une Arrivée Urgente");
+        dialog.setHeaderText("Ajoute une consultation URGENT et replanifie en conservant les rendez-vous verrouillés.");
+
+        TextField nameField = new TextField("Patient Urgence");
+        ComboBox<String> specCombo = new ComboBox<>();
+        for (HospitalWeek.Specialty s : week.specialties()) {
+            specCombo.getItems().add(s.code());
+        }
+        if (!specCombo.getItems().isEmpty()) specCombo.setValue(specCombo.getItems().get(0));
+
+        ComboBox<Integer> durCombo = new ComboBox<>();
+        durCombo.getItems().addAll(15, 30, 45, 60);
+        durCombo.setValue(30);
+
+        ComboBox<String> dayCombo = new ComboBox<>();
+        dayCombo.getItems().addAll("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi");
+        dayCombo.setValue("Lundi");
+
+        GridPane grid = new GridPane();
+        grid.setHgap(12);
+        grid.setVgap(10);
+        grid.setPadding(new Insets(14));
+        grid.add(new Label("Nom du patient :"), 0, 0);
+        grid.add(nameField, 1, 0);
+        grid.add(new Label("Spécialité :"), 0, 1);
+        grid.add(specCombo, 1, 1);
+        grid.add(new Label("Durée (min) :"), 0, 2);
+        grid.add(durCombo, 1, 2);
+        grid.add(new Label("Jour souhaité :"), 0, 3);
+        grid.add(dayCombo, 1, 3);
+
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+
+        Optional<ButtonType> choice = dialog.showAndWait();
+        if (choice.isPresent() && choice.get() == ButtonType.OK) {
+            try {
+                int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
+                Optimizer rescheduler = new SimulatedAnnealingOptimizer(
+                        algorithmSettingsController.buildCoolingSchedule(),
+                        algorithmSettingsController.isSaAutoCalibrateEnabled(),
+                        algorithmSettingsController.isSaReheatingEnabled());
+                HospitalDataService.RescheduleOutcome out = dataService.rescheduleUrgentArrival(
+                        nameField.getText(), specCombo.getValue(), durCombo.getValue(), dayIdx,
+                        rescheduler,
+                        algorithmSettingsController.buildOptimizationParameters(),
+                        algorithmSettingsController.buildFitnessEvaluator(),
+                        algorithmSettingsController.buildStoppingPolicy());
+                String msg = String.format(
+                        Locale.US,
+                        "Replanification Urgence (%s) : %d rendez-vous modifiés • %d verrou(s) préservé(s) • Violations : %d • Coût : %.2f",
+                        nameField.getText().trim(), out.changedBookings(), out.preservedLocks(),
+                        out.result().bestFitness().hardViolations(), out.result().bestFitness().softCost());
+                dragScoreBanner.setText(msg);
+                setFeedback(msg, out.result().bestFitness().hardViolations() > 0);
+            } catch (RuntimeException ex) {
+                showAlert(Alert.AlertType.ERROR, "Erreur d'arrivée urgente", ex.getMessage());
+            }
+        }
+    }
+
+    // [NOTE] Imprime la fiche de convocation du rendez-vous sélectionné via javafx.print.PrinterJob.
+    private void handlePrintSelectedSlip() {
+        com.hospitalscheduler.model.Appointment sel = calendarCanvas.getSelectedAppointment();
+        if (sel == null) {
+            showAlert(Alert.AlertType.INFORMATION, "Aucun rendez-vous sélectionné",
+                    "Cliquez d'abord sur un rendez-vous dans le calendrier pour imprimer sa fiche patient.");
+            return;
+        }
+        boolean locked = dataService.isLocked(sel.getRequest().getId());
+        boolean printed = PatientSlipPrinter.printAppointmentSlip(
+                mainLayout.getScene() != null ? mainLayout.getScene().getWindow() : null,
+                dataService.getCurrentWeek().hospital(),
+                sel,
+                locked);
+        if (printed) {
+            setFeedback("Fiche patient envoyée à l'imprimante : " + sel.getRequest().getPatient().getName(), false);
+        } else {
+            setFeedback("Impression annulée ou aucune imprimante disponible.", false);
+        }
     }
 
     // ==================== ACTIONS PERSISTANCE (J2-YO) ====================
@@ -984,6 +1177,7 @@ public final class DashboardController {
         }
         updatingCalendarCombos = false;
 
+        calendarCanvas.setLockedRequestIds(dataService.getLockedRequestIds());
         calendarCanvas.setWeekContext(
                 week.startsOn(),
                 problem,

@@ -21,6 +21,8 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * Calendrier hebdomadaire (Lundi-Vendredi, 08:00-18:00, grille de 15 minutes).
@@ -71,17 +73,46 @@ public final class WeekCalendarCanvas extends Canvas {
     private final List<PlacedBlock> renderedBlocks = new ArrayList<>();
     private PlacedBlock hoveredBlock = null;
     private Set<Long> lastViolatingIds = Set.of();
+    private Set<Long> lockedRequestIds = Set.of();
+
+    // Sélection & Glisser-Déposer (Drag-and-Drop)
+    private Appointment selectedAppointment = null;
+    private Appointment pressedAppointment = null;
+    private double pressX = 0;
+    private double pressY = 0;
+    private boolean dragging = false;
+    private LocalDateTime dragPreviewStart = null;
+    private BiConsumer<Appointment, LocalDateTime> onAppointmentDropped;
+    private Consumer<Appointment> onAppointmentSelected;
 
     public WeekCalendarCanvas() {
         setWidth(1120);
         setHeight(HEADER_HEIGHT + (END_HOUR - START_HOUR) * HOUR_HEIGHT + 24);
-        setupHoverZoom();
+        setupMouseInteractions();
         draw();
     }
 
-    // [NOTE] Agrandit automatiquement le rendez-vous survolé par la souris pour afficher toutes ses informations.
-    private void setupHoverZoom() {
+    public void setOnAppointmentDropped(BiConsumer<Appointment, LocalDateTime> handler) {
+        this.onAppointmentDropped = handler;
+    }
+
+    public void setOnAppointmentSelected(Consumer<Appointment> handler) {
+        this.onAppointmentSelected = handler;
+    }
+
+    public void setLockedRequestIds(Set<Long> lockedIds) {
+        this.lockedRequestIds = (lockedIds != null) ? new HashSet<>(lockedIds) : Set.of();
+        draw();
+    }
+
+    public Appointment getSelectedAppointment() {
+        return selectedAppointment;
+    }
+
+    // [NOTE] Gère le survol (zoom), la sélection au clic et le glisser-déposer (drag-and-drop) sur la grille 15 min.
+    private void setupMouseInteractions() {
         setOnMouseMoved(e -> {
+            if (dragging) return;
             PlacedBlock found = findBlockAt(e.getX(), e.getY());
             if (found != hoveredBlock) {
                 hoveredBlock = found;
@@ -89,10 +120,56 @@ public final class WeekCalendarCanvas extends Canvas {
             }
         });
         setOnMouseExited(e -> {
-            if (hoveredBlock != null) {
+            if (!dragging && hoveredBlock != null) {
                 hoveredBlock = null;
                 draw();
             }
+        });
+        setOnMousePressed(e -> {
+            PlacedBlock found = findBlockAt(e.getX(), e.getY());
+            pressedAppointment = (found != null) ? found.appointment : null;
+            selectedAppointment = pressedAppointment;
+            pressX = e.getX();
+            pressY = e.getY();
+            dragging = false;
+            dragPreviewStart = null;
+            if (onAppointmentSelected != null) {
+                onAppointmentSelected.accept(selectedAppointment);
+            }
+            draw();
+        });
+        setOnMouseDragged(e -> {
+            if (pressedAppointment == null) return;
+            if (lockedRequestIds.contains(pressedAppointment.getRequest().getId())) {
+                return; // Un rendez-vous verrouillé ne peut pas être déplacé
+            }
+            double dist = Math.hypot(e.getX() - pressX, e.getY() - pressY);
+            if (!dragging && dist > 6.0) {
+                dragging = true;
+                hoveredBlock = null;
+            }
+            if (dragging) {
+                LocalDateTime snapped = pixelToDateTime(e.getX(), e.getY());
+                if (!Objects.equals(snapped, dragPreviewStart)) {
+                    dragPreviewStart = snapped;
+                    draw();
+                }
+            }
+        });
+        setOnMouseReleased(e -> {
+            if (dragging && pressedAppointment != null && dragPreviewStart != null && onAppointmentDropped != null) {
+                Appointment moved = pressedAppointment;
+                LocalDateTime target = dragPreviewStart;
+                dragging = false;
+                dragPreviewStart = null;
+                pressedAppointment = null;
+                onAppointmentDropped.accept(moved, target);
+                return;
+            }
+            dragging = false;
+            dragPreviewStart = null;
+            pressedAppointment = null;
+            draw();
         });
     }
 
@@ -348,10 +425,38 @@ public final class WeekCalendarCanvas extends Canvas {
             }
         }
 
-        // 8. Si un rendez-vous est survolé par la souris, le redessiner en grand au premier plan
-        if (hoveredBlock != null) {
+        // 8. Aperçu fantôme pendant un glisser-déposer (Drag-and-Drop)
+        if (dragging && pressedAppointment != null && dragPreviewStart != null) {
+            drawDragPreview(gc, pressedAppointment, dragPreviewStart, dayColWidth);
+        }
+
+        // 9. Si un rendez-vous est survolé par la souris, le redessiner en grand au premier plan
+        if (!dragging && hoveredBlock != null) {
             drawExpandedHoverCard(gc, hoveredBlock, lastViolatingIds.contains(hoveredBlock.appointment.getRequest().getId()));
         }
+    }
+
+    // [NOTE] Dessine un rectangle fantôme semi-transparent à l'emplacement cible lors du glisser-déposer.
+    private void drawDragPreview(GraphicsContext gc, Appointment appt, LocalDateTime targetStart, double dayColWidth) {
+        long dayIdx = ChronoUnit.DAYS.between(weekStartMonday, targetStart.toLocalDate());
+        if (dayIdx < 0 || dayIdx >= DAYS_COUNT) return;
+        double x = dayToX((int) dayIdx) + 4.0;
+        double y = timeToY(targetStart.toLocalTime()) + 1.0;
+        double w = dayColWidth - 8.0;
+        double h = Math.max(22.0, (appt.getRequest().getDurationMinutes() / 60.0) * HOUR_HEIGHT - 2.0);
+
+        gc.save();
+        gc.setFill(Color.web("#0B63F6", 0.18));
+        gc.fillRoundRect(x, y, w, h, 8, 8);
+        gc.setStroke(Color.web("#0B63F6"));
+        gc.setLineWidth(2.2);
+        gc.setLineDashes(6, 4);
+        gc.strokeRoundRect(x, y, w, h, 8, 8);
+        gc.setLineDashes(0);
+        gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 11));
+        gc.setFill(Color.web("#0B63F6"));
+        gc.fillText("Déposer à " + targetStart.format(TIME_FMT) + " — " + appt.getRequest().getPatient().getName(), x + 8, y + 16);
+        gc.restore();
     }
 
     // [NOTE] Dessine une version agrandie et ombrée du rendez-vous survolé afin que toutes ses données soient lisibles.
@@ -372,7 +477,7 @@ public final class WeekCalendarCanvas extends Canvas {
         if (cy + cardH > getHeight() - 8.0) cy = getHeight() - cardH - 8.0;
 
         Color accentColor = inConflict
-                ? Color.web("#9333EA")
+                ? Color.web("#DC2626")
                 : Color.web(HospitalWeekMapper.urgencyColorHex(urgency));
 
         gc.save();
@@ -384,16 +489,19 @@ public final class WeekCalendarCanvas extends Canvas {
 
         // Bordure colorée + barre d'accent gauche
         gc.setStroke(accentColor);
-        gc.setLineWidth(2.0);
+        gc.setLineWidth(inConflict ? 2.8 : 2.0);
         gc.strokeRoundRect(cx, cy, cardW, cardH, 10, 10);
 
         gc.setFill(accentColor);
         gc.fillRoundRect(cx, cy, 6.0, cardH, 4, 4);
 
-        // Badge urgence / conflit en haut à droite
+        // Badge urgence / conflit / verrou en haut à droite
+        boolean isLocked = lockedRequestIds.contains(appt.getRequest().getId());
         String badgeText;
         if (inConflict) {
             badgeText = "! CONFLIT";
+        } else if (isLocked) {
+            badgeText = "VERROU";
         } else if (urgency == 3) {
             badgeText = "URGENT";
         } else if (urgency == 2) {
@@ -401,11 +509,13 @@ public final class WeekCalendarCanvas extends Canvas {
         } else {
             badgeText = "ROUTINE";
         }
-        double badgeW = inConflict ? 70.0 : 62.0;
-        gc.setFill(inConflict ? Color.web("#9333EA") : Color.web(HospitalWeekMapper.urgencyBgColorHex(urgency)));
+        double badgeW = inConflict ? 70.0 : 64.0;
+        Color badgeBg = inConflict ? Color.web("#DC2626")
+                : (isLocked ? Color.web("#1E3A8A") : Color.web(HospitalWeekMapper.urgencyBgColorHex(urgency)));
+        gc.setFill(badgeBg);
         gc.fillRoundRect(cx + cardW - badgeW - 8, cy + 8, badgeW, 18, 9, 9);
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 9.5));
-        gc.setFill(inConflict ? Color.web("#FFFFFF") : accentColor);
+        gc.setFill((inConflict || isLocked) ? Color.web("#FFFFFF") : accentColor);
         gc.fillText(badgeText, cx + cardW - badgeW - 1, cy + 20);
 
         // Détails complets lisibles sans troncature
@@ -517,16 +627,25 @@ public final class WeekCalendarCanvas extends Canvas {
             boolean inConflict) {
 
         int urgency = appt.getRequest().getUrgency();
+        boolean isLocked = lockedRequestIds.contains(appt.getRequest().getId());
+        boolean isSelected = selectedAppointment != null
+                && selectedAppointment.getRequest().getId() == appt.getRequest().getId();
+
         Color accentColor = inConflict
-                ? Color.web("#9333EA")
+                ? Color.web("#DC2626")
                 : Color.web(HospitalWeekMapper.urgencyColorHex(urgency));
 
+        gc.setFill(Color.web(HospitalWeekMapper.urgencyBgColorHex(urgency)));
         if (inConflict) {
-            gc.setFill(Color.web("#F3E8FF"));
-            gc.setStroke(accentColor);
+            gc.setStroke(Color.web("#DC2626"));
+            gc.setLineWidth(2.6);
+        } else if (isSelected) {
+            gc.setStroke(Color.web("#0B63F6"));
+            gc.setLineWidth(2.2);
+        } else if (isLocked) {
+            gc.setStroke(Color.web("#1E3A8A"));
             gc.setLineWidth(2.0);
         } else {
-            gc.setFill(Color.web(HospitalWeekMapper.urgencyBgColorHex(urgency)));
             gc.setStroke(Color.web("#CBD5E1"));
             gc.setLineWidth(1.0);
         }
@@ -547,17 +666,17 @@ public final class WeekCalendarCanvas extends Canvas {
         TimeSlot slot = appt.getTimeSlot();
         int maxChars = Math.max(6, (int) ((blockW - 10) / 5.8));
 
-        // Ligne 1 : horaire + patient (avec ! si conflit)
+        // Ligne 1 : horaire + patient (avec ! si conflit ou [V] si verrouillé)
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 10));
-        gc.setFill(inConflict ? Color.web("#6B21A8") : Color.web("#0F172A"));
-        String prefix = inConflict ? "! " : "";
+        gc.setFill(inConflict ? Color.web("#991B1B") : Color.web("#0F172A"));
+        String prefix = inConflict ? "! " : (isLocked ? "[V] " : "");
         String line1 = prefix + slot.getStart().format(TIME_FMT) + " " + appt.getRequest().getPatient().getName();
         gc.fillText(truncate(line1, maxChars), x + 7, y + 12);
 
         // Ligne 2 (si hauteur >= 30 px) : médecin + salle
         if (blockH >= 30) {
             gc.setFont(Font.font("Segoe UI", FontWeight.NORMAL, 9.5));
-            gc.setFill(inConflict ? Color.web("#7E22CE") : Color.web("#475569"));
+            gc.setFill(inConflict ? Color.web("#B91C1C") : Color.web("#475569"));
             String line2 = appt.getDoctor().getName() + " • " + appt.getRoom().getName();
             if (inConflict) {
                 line2 = "! CONFLIT • " + line2;
@@ -576,12 +695,12 @@ public final class WeekCalendarCanvas extends Canvas {
 
         gc.restore();
 
-        // Pastille ronde "!" en haut à droite si la demande est en conflit
+        // Pastille ronde rouge "!" en haut à droite si la demande est en conflit
         if (inConflict && blockW >= 28 && blockH >= 16) {
             double r = 7.0;
             double bx = x + blockW - r * 2 - 3;
             double by = y + 2;
-            gc.setFill(Color.web("#9333EA"));
+            gc.setFill(Color.web("#DC2626"));
             gc.fillOval(bx, by, r * 2, r * 2);
             gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 10));
             gc.setFill(Color.web("#FFFFFF"));
