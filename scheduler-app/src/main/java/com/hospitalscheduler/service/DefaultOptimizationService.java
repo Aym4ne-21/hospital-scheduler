@@ -43,7 +43,7 @@ public final class DefaultOptimizationService implements OptimizationService {
                 throw new IllegalArgumentException("Saved result belongs to another hospital or week");
             locks.addAll(saved.lockedRequestIds()); seed = saved.schedule();
         } else seed = new GreedyScheduleConstructor(monday).createSeed(problem, List.of());
-        SchedulingInputs.locks(seed, locks);
+        SchedulingInputs.locks(problem, seed, locks);
         PreparedSchedule prepared = new PreparedSchedule(week, problem, seed, locks);
         origins.put(prepared, initialScheduleCode.isPresent() ? "saved-schedule.v1" : "structural-seed.v1");
         return prepared;

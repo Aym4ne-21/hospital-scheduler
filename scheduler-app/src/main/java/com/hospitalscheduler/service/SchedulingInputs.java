@@ -7,6 +7,7 @@ import com.hospitalscheduler.repository.HospitalWeek;
 import java.time.*;
 import java.util.*;
 import java.util.function.ToLongFunction;
+import java.util.stream.Collectors;
 
 /** Validation at the application boundary, before mapper clipping or engine execution. */
 final class SchedulingInputs {
@@ -27,10 +28,10 @@ final class SchedulingInputs {
     }
     static void mappedIds(HospitalWeek week, OptimizationProblem p) {
         OptimizationProblemValidator.validate(p);
-        if (!ids(week.doctors(), HospitalWeek.Doctor::id).equals(ids(p.getDoctors(), Doctor::getId))
-                || !ids(week.rooms(), HospitalWeek.Room::id).equals(ids(p.getRooms(), Room::getId))
-                || !ids(week.requests().stream().filter(r -> r.status() == HospitalWeek.RequestStatus.OPEN).toList(), HospitalWeek.Request::id)
-                        .equals(ids(p.getRequests(), AppointmentRequest::getId)))
+        if (!idSet(week.doctors(), HospitalWeek.Doctor::id).equals(idSet(p.getDoctors(), Doctor::getId))
+                || !idSet(week.rooms(), HospitalWeek.Room::id).equals(idSet(p.getRooms(), Room::getId))
+                || !idSet(week.requests().stream().filter(r -> r.status() == HospitalWeek.RequestStatus.OPEN).toList(), HospitalWeek.Request::id)
+                        .equals(idSet(p.getRequests(), AppointmentRequest::getId)))
             throw new IllegalArgumentException("Mapper must preserve persisted entity IDs");
         Map<String, Long> patientIds = new HashMap<>(); week.patients().forEach(patient -> patientIds.put(patient.code(), patient.id()));
         Map<Long, Long> requestPatients = new HashMap<>();
@@ -52,22 +53,18 @@ final class SchedulingInputs {
         }
         return new Schedule(result);
     }
-    static void locks(Schedule schedule, Set<Long> locks) {
+    /** Application policy: immutable assignments must already be medically feasible. */
+    static void locks(OptimizationProblem problem, Schedule schedule, Set<Long> locks) {
         List<Appointment> selected = schedule.getAppointments().stream().filter(a -> locks.contains(a.getRequest().getId())).toList();
         if (selected.size() != locks.size()) throw new IllegalArgumentException("Unknown locked request");
-        for (int i = 0; i < selected.size(); i++) {
-            Appointment a = selected.get(i); AppointmentRequest r = a.getRequest();
-            if (!a.getDoctor().isAvailable(a.getTimeSlot()) || !Objects.equals(r.getSpecialty(), a.getDoctor().getSpecialty())
-                    || !a.getRoom().getEquipment().containsAll(r.getRequiredEquipment())
-                    || r.getAvailableSlots().stream().noneMatch(w -> w.contains(a.getTimeSlot())))
-                throw new IllegalArgumentException("Locked request is medically incompatible: " + r.getId());
-            for (int j = 0; j < i; j++) {
-                Appointment b = selected.get(j);
-                if (a.getTimeSlot().overlaps(b.getTimeSlot()) && (a.getDoctor().getId() == b.getDoctor().getId()
-                        || a.getRoom().getId() == b.getRoom().getId() || r.getPatient().getId() == b.getRequest().getPatient().getId()))
-                    throw new IllegalArgumentException("Conflicting locked requests: " + r.getId() + ", " + b.getRequest().getId());
-            }
-        }
+        // Excluding unlocked requests avoids false missing-request violations and repairable collisions.
+        OptimizationProblem lockedProblem = new OptimizationProblem(problem.getDoctors(), problem.getRooms(),
+                selected.stream().map(Appointment::getRequest).toList());
+        FitnessBreakdown fitness = new DefaultFitnessEvaluator().evaluate(lockedProblem, new Schedule(selected));
+        if (fitness.hardViolations() != 0) throw new IllegalArgumentException("Locked appointments violate hard constraints: " + fitness.violationDetails());
+    }
+    private static <T> Set<Long> idSet(List<T> values, ToLongFunction<T> id) {
+        return values.stream().map(id::applyAsLong).collect(Collectors.toSet());
     }
     private static <T> Set<Long> ids(List<T> values, ToLongFunction<T> id) {
         Set<Long> result = new HashSet<>();
@@ -78,7 +75,7 @@ final class SchedulingInputs {
     private static void window(HospitalWeek.Window window, ZoneId zone) {
         for (Instant instant : List.of(window.startsAt(), window.endsAt())) {
             LocalDateTime time = CoreModelMapper.toLocal(instant, zone);
-            if (time.getMinute() % 15 != 0 || time.getSecond() != 0 || time.getNano() != 0)
+            if (!QuarterHourGrid.isAligned(time))
                 throw new IllegalArgumentException("Window boundaries must align to 15 minutes before clipping");
         }
     }

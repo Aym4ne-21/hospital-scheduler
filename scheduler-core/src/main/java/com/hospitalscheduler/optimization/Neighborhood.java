@@ -113,7 +113,7 @@ public final class Neighborhood {
             if (duration <= 0 || duration % 15 != 0 || duration > 10080
                     || a.getRequest().getDurationMinutes() != duration || !doctors.contains(a.getDoctor().getId()) || !rooms.contains(a.getRoom().getId())
                     || slot.getStart().isBefore(start) || slot.getEnd().isAfter(end)
-                    || slot.getStart().getMinute() % 15 != 0 || slot.getStart().getSecond() != 0 || slot.getStart().getNano() != 0
+                    || !QuarterHourGrid.isAligned(slot.getStart())
                     || !slot.getEnd().equals(slot.getStart().plusMinutes(duration))) throw new IllegalArgumentException("Assignment must preserve references, duration and weekly grid");
             byId.put(a.getRequest().getId(), a);
         }

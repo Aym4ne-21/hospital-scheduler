@@ -831,6 +831,22 @@ metadata. Unsupported legacy configurations or missing execution metrics are rej
 not reconstructed with fabricated zeros. Underlying repository exceptions propagate.
 No path calls confirmation or changes a candidate to CONFIRMED.
 
+The application rejects locked appointments with hard medical violations or collisions
+between locks. It evaluates only the locked subset with `DefaultFitnessEvaluator`, so
+unlocked requests are neither reported missing nor treated as immutable conflicts.
+This policy is stronger than the optimizer seed contract, which can retain infeasible
+locks and report diagnostics. Structural duration, reference and weekly-grid checks
+remain at their existing boundaries.
+
+Preparation currently rejects any hospital week containing a timezone offset
+transition. Endpoint conversion alone cannot establish an elapsed-time policy for the
+shared local civil-time model. Original window endpoints are checked against the
+shared quarter-hour predicate before mapper clipping, including discarded windows.
+
+Canonical schedule reconstruction in the service remains pending a shared extraction
+from `CoreModelMapper`: `load(code, problem)` has no authoritative hospital timezone.
+The service does not guess a zone or change repository contracts to reuse the mapper.
+
 ### 12.3 Executor lifecycle
 
 `DefaultRunManager(int workers,int queueCapacity)` uses a five-second shutdown timeout;
