@@ -1,0 +1,162 @@
+package com.hospitalscheduler.optimization.config;
+
+import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
+import com.hospitalscheduler.optimization.FitnessEvaluator;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.*;
+
+/** Strict, dependency-free codec for the fixed configuration envelope, not a general JSON API. */
+public final class OptimizationConfigurationCodec {
+    private static final Set<String> FIELDS = Set.of("schemaVersion", "algorithmId", "seed", "maxIterations",
+            "maxActiveTimeNanos", "maxStagnantIterations", "weights", "initialization", "engine");
+
+    public OptimizationConfiguration decode(String json) {
+        Map<String, Object> root = object(new Parser(json).parse());
+        exactFields(root, FIELDS);
+        if (integer(root.get("schemaVersion")) != 1) throw new IllegalArgumentException("Unsupported configuration schema");
+        Map<String, Object> weights = object(root.get("weights"));
+        exactFields(weights, Set.of("waiting", "idle", "load"));
+        if (!object(root.get("engine")).isEmpty()) throw new IllegalArgumentException("Current engines accept no engine settings");
+        return new OptimizationConfiguration(string(root.get("algorithmId")), integer(root.get("seed")),
+                intValue(root.get("maxIterations")), root.get("maxActiveTimeNanos") == null ? Optional.empty()
+                        : Optional.of(Duration.ofNanos(integer(root.get("maxActiveTimeNanos")))),
+                root.get("maxStagnantIterations") == null ? OptionalInt.empty() : OptionalInt.of(intValue(root.get("maxStagnantIterations"))),
+                new OptimizationConfiguration.Weights(weight(weights.get("waiting")),
+                        weight(weights.get("idle")), weight(weights.get("load"))),
+                string(root.get("initialization")));
+    }
+
+    public String encode(OptimizationConfiguration config) {
+        Objects.requireNonNull(config);
+        return "{\"schemaVersion\":1,\"algorithmId\":\"" + config.algorithmId() + "\",\"seed\":" + config.seed()
+                + ",\"maxIterations\":" + config.maxIterations() + ",\"maxActiveTimeNanos\":"
+                + (config.maxActiveTime().isPresent() ? config.maxActiveTime().get().toNanos() : "null")
+                + ",\"maxStagnantIterations\":" + (config.maxStagnantIterations().isPresent() ? config.maxStagnantIterations().getAsInt() : "null")
+                + ",\"weights\":{\"waiting\":" + decimal(config.weights().waiting()) + ",\"idle\":" + decimal(config.weights().idle())
+                + ",\"load\":" + decimal(config.weights().load()) + "},\"initialization\":\"" + config.initialization() + "\",\"engine\":{}}";
+    }
+    public String engineConfig(String json) {
+        if (!object(new Parser(json).parse()).isEmpty()) throw new IllegalArgumentException("Current engines accept no engine settings");
+        return "{}";
+    }
+    public FitnessEvaluator evaluator(OptimizationConfiguration config) { return new ConfiguredEvaluator(config.weights()); }
+    public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator) {
+        return evaluator instanceof ConfiguredEvaluator configured && configured.weights.equals(config.weights());
+    }
+    /** Retains the shared evaluator and exact-search lower bound without changing its implementation. */
+    private static final class ConfiguredEvaluator extends DefaultFitnessEvaluator {
+        private final OptimizationConfiguration.Weights weights;
+        ConfiguredEvaluator(OptimizationConfiguration.Weights weights) {
+            super(weights.waiting(), weights.idle(), weights.load()); this.weights = weights;
+        }
+    }
+    private static String decimal(double value) { return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString(); }
+    private static double weight(Object value) {
+        BigDecimal decimal = number(value); double result = decimal.doubleValue();
+        if (!Double.isFinite(result) || (result == 0 && decimal.signum() != 0)) throw new IllegalArgumentException("Weight outside supported double range");
+        return result;
+    }
+    private static BigDecimal number(Object value) {
+        if (!(value instanceof BigDecimal decimal)) throw new IllegalArgumentException("JSON number required");
+        return decimal;
+    }
+    private static long integer(Object value) {
+        try { return number(value).longValueExact(); }
+        catch (ArithmeticException invalid) { throw new IllegalArgumentException("Exact long integer required", invalid); }
+    }
+    private static int intValue(Object value) {
+        try { return Math.toIntExact(integer(value)); }
+        catch (ArithmeticException invalid) { throw new IllegalArgumentException("Integer outside supported range", invalid); }
+    }
+    private static String string(Object value) {
+        if (!(value instanceof String text)) throw new IllegalArgumentException("JSON string required");
+        return text;
+    }
+    private static Map<String, Object> object(Object value) {
+        if (!(value instanceof Map<?, ?> map)) throw new IllegalArgumentException("JSON object required");
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, entry) -> result.put(string(key), entry));
+        return result;
+    }
+    private static void exactFields(Map<String, Object> map, Set<String> fields) {
+        if (!map.keySet().equals(fields)) throw new IllegalArgumentException("Missing or unsupported configuration fields");
+    }
+
+    private static final class Parser {
+        private final String text;
+        private int position;
+        Parser(String text) {
+            this.text = Objects.requireNonNull(text);
+            if (text.length() > 65536) throw new IllegalArgumentException("Configuration exceeds size limit");
+        }
+        Object parse() {
+            Object result = value(0); whitespace();
+            if (position != text.length()) throw error();
+            return result;
+        }
+        private Object value(int depth) {
+            if (depth > 8) throw error();
+            whitespace();
+            if (peek('{')) return objectValue(depth + 1);
+            if (peek('"')) return quoted();
+            if (text.startsWith("null", position)) { position += 4; return null; }
+            int begin = position;
+            take('-');
+            if (!take('0')) { if (!digit('1', '9')) throw error(); while (digit('0', '9')) { /* consume digits */ } }
+            if (take('.')) { if (!digit('0', '9')) throw error(); while (digit('0', '9')) { /* consume digits */ } }
+            if (take('e') || take('E')) {
+                if (!take('+')) take('-');
+                if (!digit('0', '9')) throw error(); while (digit('0', '9')) { /* consume digits */ }
+            }
+            try { return new BigDecimal(text.substring(begin, position)); }
+            catch (NumberFormatException invalid) { throw error(); }
+        }
+        private Map<String, Object> objectValue(int depth) {
+            position++; whitespace(); Map<String, Object> map = new LinkedHashMap<>();
+            if (take('}')) return map;
+            do {
+                whitespace(); String key = quoted(); whitespace();
+                if (!take(':') || map.containsKey(key)) throw error();
+                map.put(key, value(depth)); whitespace();
+                if (take('}')) return map;
+            } while (take(','));
+            throw error();
+        }
+        private String quoted() {
+            if (!take('"')) throw error(); StringBuilder result = new StringBuilder();
+            while (position < text.length()) {
+                char c = text.charAt(position++);
+                if (c == '"') return result.toString();
+                if (c < 32) throw error();
+                if (c != '\\') { result.append(c); continue; }
+                if (position == text.length()) throw error();
+                char escape = text.charAt(position++);
+                switch (escape) {
+                    case '"', '\\', '/' -> result.append(escape);
+                    case 'b' -> result.append('\b'); case 'f' -> result.append('\f');
+                    case 'n' -> result.append('\n'); case 'r' -> result.append('\r'); case 't' -> result.append('\t');
+                    case 'u' -> {
+                        if (position + 4 > text.length()) throw error();
+                        int code = 0;
+                        for (int i = 0; i < 4; i++) {
+                            char hex = text.charAt(position++); int digit = Character.digit(hex, 16);
+                            if (hex > 127 || digit < 0) throw error(); code = code * 16 + digit;
+                        }
+                        result.append((char) code);
+                    }
+                    default -> throw error();
+                }
+            }
+            throw error();
+        }
+        private void whitespace() { while (position < text.length() && " \t\n\r".indexOf(text.charAt(position)) >= 0) position++; }
+        private boolean peek(char c) { return position < text.length() && text.charAt(position) == c; }
+        private boolean take(char c) { if (!peek(c)) return false; position++; return true; }
+        private boolean digit(char first, char last) {
+            if (position == text.length() || text.charAt(position) < first || text.charAt(position) > last) return false;
+            position++; return true;
+        }
+        private IllegalArgumentException error() { return new IllegalArgumentException("Invalid configuration JSON at offset " + position); }
+    }
+}
