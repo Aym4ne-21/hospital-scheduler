@@ -212,14 +212,10 @@ public final class GreedyScheduleConstructor {
 
     private static void validateWindows(List<TimeSlot> windows) {
         for (TimeSlot window : windows) {
-            if (!aligned(window.getStart()) || !aligned(window.getEnd())) {
+            if (!QuarterHourGrid.isAligned(window.getStart()) || !QuarterHourGrid.isAligned(window.getEnd())) {
                 throw new IllegalArgumentException("Interval boundaries must align to the 15-minute grid");
             }
         }
-    }
-
-    private static boolean aligned(LocalDateTime value) {
-        return value.getMinute() % 15 == 0 && value.getSecond() == 0 && value.getNano() == 0;
     }
 
     private void validateAppointment(OptimizationProblem problem, Appointment appointment) {
