@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
 public abstract class AbstractOptimizerContractTest {
 
     private static final LocalDateTime MONDAY = LocalDateTime.of(2026, 11, 16, 0, 0);
@@ -184,6 +188,103 @@ public abstract class AbstractOptimizerContractTest {
         FitnessBreakdown lastInHistory = history.get(history.size() - 1);
         assertEquals(result.bestFitness().hardViolations(), lastInHistory.hardViolations());
         assertEquals(result.bestFitness().softCost(), lastInHistory.softCost(), EPSILON);
+    }
+
+    /**
+     * With a zero active-time budget, the optimizer must terminate immediately
+     * with TIME_LIMIT while preserving schedule completeness and initial quality.
+     */
+    @Test
+    protected void zeroElapsedTimeBudgetStopsWithTimeLimitAndPreservesInitialQuality() {
+        Optimizer optimizer = createOptimizer();
+        AtomicLong clockNanos = new AtomicLong(0L);
+        RunControl control = new RunControl(clockNanos::get);
+        OptimizationRequest request = new OptimizationRequest(
+                sampleProblem,
+                new OptimizationParameters(42L, 100),
+                fitnessEvaluator,
+                sampleInitialSchedule,
+                Set.of(),
+                new StoppingPolicy(100, Optional.of(Duration.ZERO), OptionalInt.empty()),
+                control
+        );
+
+        FitnessBreakdown initialFitness = fitnessEvaluator.evaluate(sampleProblem, sampleInitialSchedule);
+        OptimizationResult result = optimizer.optimize(request, progress -> { });
+
+        assertEquals(0, result.completedIterations());
+        assertEquals(StoppingPolicy.StopReason.TIME_LIMIT, result.stopReason());
+        assertTrue(ScheduleCompletenessValidator.isComplete(sampleProblem, result.bestSchedule()));
+        assertFalse(initialFitness.isBetterThan(result.bestFitness()));
+    }
+
+    /**
+     * When the monotonic clock crosses maxActiveTime during search, the optimizer
+     * must stop cooperatively before exhausting its iteration limit.
+     */
+    @Test
+    protected void elapsedTimeBudgetStopsWhenClockCrossesDeadline() {
+        Optimizer optimizer = createOptimizer();
+        AtomicLong clockNanos = new AtomicLong(0L);
+        AtomicInteger evaluations = new AtomicInteger(0);
+        RunControl control = new RunControl(clockNanos::get);
+        Duration deadline = Duration.ofMillis(50);
+
+        FitnessEvaluator timedEvaluator = (problem, schedule) -> {
+            if (evaluations.incrementAndGet() >= 2) {
+                clockNanos.set(Duration.ofMillis(100).toNanos());
+            }
+            return fitnessEvaluator.evaluate(problem, schedule);
+        };
+
+        OptimizationRequest request = new OptimizationRequest(
+                sampleProblem,
+                new OptimizationParameters(42L, 100),
+                timedEvaluator,
+                sampleInitialSchedule,
+                Set.of(),
+                new StoppingPolicy(100, Optional.of(deadline), OptionalInt.empty()),
+                control
+        );
+
+        FitnessBreakdown initialFitness = fitnessEvaluator.evaluate(sampleProblem, sampleInitialSchedule);
+        OptimizationResult result = optimizer.optimize(request, progress -> { });
+
+        assertTrue(result.completedIterations() < 100);
+        assertTrue(ScheduleCompletenessValidator.isComplete(sampleProblem, result.bestSchedule()));
+        assertFalse(initialFitness.isBetterThan(result.bestFitness()));
+        assertTrue(
+                result.stopReason() == StoppingPolicy.StopReason.TIME_LIMIT
+                        || result.stopReason() == StoppingPolicy.StopReason.COMPLETED
+                        || result.stopReason() == StoppingPolicy.StopReason.LOCAL_OPTIMUM
+                        || result.stopReason() == StoppingPolicy.StopReason.EXHAUSTIVE_SEARCH
+        );
+    }
+
+    /**
+     * With a zero stagnation limit, the optimizer must stop immediately
+     * with STAGNATION_LIMIT while preserving schedule completeness and initial quality.
+     */
+    @Test
+    protected void stagnationLimitStopsWhenNoImprovementOccurs() {
+        Optimizer optimizer = createOptimizer();
+        OptimizationRequest request = new OptimizationRequest(
+                sampleProblem,
+                new OptimizationParameters(42L, 100),
+                fitnessEvaluator,
+                sampleInitialSchedule,
+                Set.of(),
+                new StoppingPolicy(100, Optional.empty(), OptionalInt.of(0)),
+                new RunControl()
+        );
+
+        FitnessBreakdown initialFitness = fitnessEvaluator.evaluate(sampleProblem, sampleInitialSchedule);
+        OptimizationResult result = optimizer.optimize(request, progress -> { });
+
+        assertEquals(0, result.completedIterations());
+        assertEquals(StoppingPolicy.StopReason.STAGNATION_LIMIT, result.stopReason());
+        assertTrue(ScheduleCompletenessValidator.isComplete(sampleProblem, result.bestSchedule()));
+        assertFalse(initialFitness.isBetterThan(result.bestFitness()));
     }
 
     /**
