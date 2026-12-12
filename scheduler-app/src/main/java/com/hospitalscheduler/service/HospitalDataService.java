@@ -499,6 +499,264 @@ public final class HospitalDataService {
         applyWeek(updated);
     }
 
+    // ==================== CRUD DÉPARTEMENTS, MÉDECINS, SALLES ====================
+
+    // [NOTE] Crée ou met à jour un département dans la semaine active puis recharge les IDs.
+    public void saveDepartment(String code, String name) {
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code du département est obligatoire.");
+        }
+        if (name == null || name.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom du département est obligatoire (au moins 2 caractères).");
+        }
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = name.trim();
+
+        List<Department> updatedDepts = new ArrayList<>();
+        boolean found = false;
+        for (Department d : currentWeek.departments()) {
+            if (d.code().equals(cleanCode)) {
+                updatedDepts.add(new Department(d.id(), cleanCode, cleanName));
+                found = true;
+            } else {
+                updatedDepts.add(d);
+            }
+        }
+        if (!found) {
+            updatedDepts.add(new Department(0, cleanCode, cleanName));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                updatedDepts, currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime un département s'il n'est plus référencé par aucune spécialité, médecin ou salle.
+    public void removeDepartment(String code) {
+        if (code == null || code.isBlank()) return;
+        for (Specialty s : currentWeek.specialties()) {
+            if (code.equals(s.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la spécialité " + s.code() + ".");
+            }
+        }
+        for (Doctor d : currentWeek.doctors()) {
+            if (code.equals(d.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par le médecin " + d.displayName() + ".");
+            }
+        }
+        for (Room r : currentWeek.rooms()) {
+            if (code.equals(r.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la salle " + r.name() + ".");
+            }
+        }
+        List<Department> updatedDepts = new ArrayList<>(currentWeek.departments());
+        updatedDepts.removeIf(d -> d.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                updatedDepts, currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Crée ou met à jour un médecin (spécialités, horaires Lun-Ven, pause déjeuner et jours d'absence).
+    public void saveDoctor(
+            String code,
+            String displayName,
+            String email,
+            String departmentCode,
+            List<String> specialtyCodes,
+            int workStartHour,
+            int workEndHour,
+            Integer breakStartHour,
+            Integer breakEndHour,
+            List<Integer> daysOffIndices) {
+
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code du médecin est obligatoire (ex : DOC-05).");
+        }
+        if (displayName == null || displayName.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom du médecin est obligatoire.");
+        }
+        if (departmentCode == null || departmentCode.isBlank()) {
+            throw new IllegalArgumentException("Le département du médecin est obligatoire.");
+        }
+        if (specialtyCodes == null || specialtyCodes.isEmpty()) {
+            throw new IllegalArgumentException("Sélectionnez au moins une spécialité pour ce médecin.");
+        }
+        if (workStartHour < 0 || workEndHour > 24 || workStartHour >= workEndHour) {
+            throw new IllegalArgumentException("Horaires de travail invalides : l'heure de début doit précéder l'heure de fin.");
+        }
+        if (breakStartHour != null && breakEndHour != null
+                && (breakStartHour >= breakEndHour || breakStartHour < workStartHour || breakEndHour > workEndHour)) {
+            throw new IllegalArgumentException("La pause doit être comprise dans les horaires de travail.");
+        }
+
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = displayName.trim();
+        String cleanEmail = (email == null || email.isBlank())
+                ? cleanCode.toLowerCase() + "@chu.ma"
+                : email.trim();
+
+        Set<Integer> offSet = new HashSet<>();
+        if (daysOffIndices != null) {
+            offSet.addAll(daysOffIndices);
+        }
+
+        LocalDate monday = currentWeek.startsOn();
+        java.time.ZoneId zone = currentWeek.hospital().timeZone();
+        List<Window> availability = new ArrayList<>();
+        List<DoctorBreak> breaks = new ArrayList<>();
+        List<Absence> absences = new ArrayList<>();
+
+        for (int dayIdx = 0; dayIdx < 5; dayIdx++) {
+            Window dayWin = DemoInstanceFactory.windowOf(monday, dayIdx, workStartHour, 0, workEndHour, 0, zone);
+            if (offSet.contains(dayIdx)) {
+                absences.add(new Absence(dayWin, "Jour de repos / Absence"));
+            } else {
+                availability.add(dayWin);
+                if (breakStartHour != null && breakEndHour != null) {
+                    Window breakWin = DemoInstanceFactory.windowOf(monday, dayIdx, breakStartHour, 0, breakEndHour, 0, zone);
+                    breaks.add(new DoctorBreak(breakWin, "Pause"));
+                }
+            }
+        }
+
+        List<Doctor> updatedDoctors = new ArrayList<>();
+        boolean found = false;
+        for (Doctor d : currentWeek.doctors()) {
+            if (d.code().equals(cleanCode)) {
+                updatedDoctors.add(new Doctor(
+                        d.id(), cleanCode, departmentCode, cleanName, cleanEmail,
+                        new ArrayList<>(specialtyCodes), availability, absences, breaks));
+                found = true;
+            } else {
+                updatedDoctors.add(d);
+            }
+        }
+        if (!found) {
+            updatedDoctors.add(new Doctor(
+                    0, cleanCode, departmentCode, cleanName, cleanEmail,
+                    new ArrayList<>(specialtyCodes), availability, absences, breaks));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                updatedDoctors, currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime un médecin de la semaine active.
+    public void removeDoctor(String code) {
+        if (code == null || code.isBlank()) return;
+        List<Doctor> updatedDoctors = new ArrayList<>(currentWeek.doctors());
+        updatedDoctors.removeIf(d -> d.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                updatedDoctors, currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Crée ou met à jour une salle (département, type de salle et liste d'équipements) dans la semaine active.
+    public void saveRoom(
+            String code,
+            String name,
+            String departmentCode,
+            String roomTypeCode,
+            List<EquipmentQuantity> equipmentList) {
+
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code de la salle est obligatoire (ex : ROOM-202).");
+        }
+        if (name == null || name.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom de la salle est obligatoire.");
+        }
+        if (departmentCode == null || departmentCode.isBlank()) {
+            throw new IllegalArgumentException("Le département de la salle est obligatoire.");
+        }
+        if (roomTypeCode == null || roomTypeCode.isBlank()) {
+            throw new IllegalArgumentException("Le type de salle est obligatoire.");
+        }
+
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = name.trim();
+        List<EquipmentQuantity> safeEquip = (equipmentList != null) ? new ArrayList<>(equipmentList) : List.of();
+
+        List<Room> updatedRooms = new ArrayList<>();
+        boolean found = false;
+        for (Room r : currentWeek.rooms()) {
+            if (r.code().equals(cleanCode)) {
+                updatedRooms.add(new Room(r.id(), cleanCode, departmentCode, roomTypeCode, cleanName, safeEquip));
+                found = true;
+            } else {
+                updatedRooms.add(r);
+            }
+        }
+        if (!found) {
+            updatedRooms.add(new Room(0, cleanCode, departmentCode, roomTypeCode, cleanName, safeEquip));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), updatedRooms,
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime une salle de la semaine active.
+    public void removeRoom(String code) {
+        if (code == null || code.isBlank()) return;
+        List<Room> updatedRooms = new ArrayList<>(currentWeek.rooms());
+        updatedRooms.removeIf(r -> r.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), updatedRooms,
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
     // [NOTE] Met à jour la semaine courante, recalcule l'OptimizationProblem Core, vide le planning précédent et notifie l'UI.
     private void applyWeek(HospitalWeek week) {
         this.currentWeek = week;
