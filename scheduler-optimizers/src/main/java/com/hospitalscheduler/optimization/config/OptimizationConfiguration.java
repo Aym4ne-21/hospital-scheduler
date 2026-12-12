@@ -11,10 +11,15 @@ import java.util.Set;
 /** Effective schema-v1 settings for the currently implemented engines. */
 public record OptimizationConfiguration(String algorithmId, long seed, int maxIterations,
         Optional<Duration> maxActiveTime, OptionalInt maxStagnantIterations,
-        Weights weights, String initialization) {
+        Weights weights, String initialization, String engineConfigJson) {
+    public OptimizationConfiguration(String algorithmId, long seed, int maxIterations, Optional<Duration> maxActiveTime,
+            OptionalInt maxStagnantIterations, Weights weights, String initialization) {
+        this(algorithmId, seed, maxIterations, maxActiveTime, maxStagnantIterations, weights, initialization, "{}");
+    }
     public OptimizationConfiguration {
-        if (!Set.of("greedy.v1", "bb.v1").contains(Objects.requireNonNull(algorithmId)))
+        if (!Set.of("greedy.v1", "bb.v1", "ga.v1").contains(Objects.requireNonNull(algorithmId)))
             throw new IllegalArgumentException("Unsupported algorithm: " + algorithmId);
+        engineConfigJson = new OptimizationConfigurationCodec().engineConfig(algorithmId, engineConfigJson);
         Objects.requireNonNull(maxActiveTime); Objects.requireNonNull(maxStagnantIterations); Objects.requireNonNull(weights);
         if (!Set.of("structural-seed.v1", "saved-schedule.v1").contains(Objects.requireNonNull(initialization)))
             throw new IllegalArgumentException("Unsupported initialization policy");

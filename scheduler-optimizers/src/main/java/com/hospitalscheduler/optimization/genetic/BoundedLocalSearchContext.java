@@ -61,6 +61,7 @@ final class BoundedLocalSearchContext implements LocalSearchContext {
     }
     private void validate(Schedule candidate) {
         if (!ScheduleCompletenessValidator.isComplete(problem(), candidate)) throw new IllegalArgumentException("Local candidate must be complete");
+        ScheduleReferenceValidator.validate(problem(), candidate.getAppointments());
         neighborhood.enumerate(problem(), candidate, lockedRequestIds(), () -> false);
         Map<Long, Appointment> original = new HashMap<>();
         request.initialSchedule().getAppointments().forEach(a -> original.put(a.getRequest().getId(), a));

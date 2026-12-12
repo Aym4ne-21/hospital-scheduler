@@ -58,7 +58,8 @@ public final class GreedyScheduleConstructor {
         return new Schedule(scaffold);
     }
 
-    void validateSeed(OptimizationProblem problem, Schedule seed) {
+    /** Shared structural seed checks; medical infeasibility remains an evaluator concern. */
+    public void validateSeed(OptimizationProblem problem, Schedule seed) {
         validateProblem(problem);
         if (!ScheduleCompletenessValidator.isComplete(problem, seed)) {
             throw new IllegalArgumentException("Seed must cover exactly the problem requests");
@@ -68,14 +69,16 @@ public final class GreedyScheduleConstructor {
         }
     }
 
-    interface Callbacks {
+    /** Parent algorithms can share checkpoints and evaluation accounting without advancing their iterations. */
+    public interface Callbacks {
         default boolean checkpoint() { return true; }
         default void evaluated(Schedule candidate, FitnessBreakdown fitness) { }
         default void completedPlacement() { }
+        default void selected(Schedule schedule, FitnessBreakdown fitness) { }
     }
 
-    /** The return value is construction state; the optimizer independently retains its global best. */
-    Schedule construct(OptimizationProblem problem, FitnessEvaluator evaluator, Schedule seed,
+    /** Construct from a validated seed. Returns partial construction state on stop; callbacks retain the global best. */
+    public Schedule construct(OptimizationProblem problem, FitnessEvaluator evaluator, Schedule seed,
                        Set<Long> lockedIds, Callbacks callbacks) {
         Schedule working = seed;
         List<Appointment> placed = new ArrayList<>();
@@ -127,6 +130,7 @@ public final class GreedyScheduleConstructor {
                 }
             }
             working = Objects.requireNonNull(selected);
+            callbacks.selected(working, selectedFitness);
             placed.add(find(working, request.getId()));
             callbacks.completedPlacement();
             if (!callbacks.checkpoint()) {
@@ -219,47 +223,14 @@ public final class GreedyScheduleConstructor {
     }
 
     private void validateAppointment(OptimizationProblem problem, Appointment appointment) {
-        AppointmentRequest request = problem.getRequests().stream()
-                .filter(value -> value.getId() == appointment.getRequest().getId()).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Unknown request"));
-        Doctor doctor = problem.getDoctors().stream().filter(value -> value.getId() == appointment.getDoctor().getId())
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown doctor"));
-        Room room = problem.getRooms().stream().filter(value -> value.getId() == appointment.getRoom().getId())
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown room"));
-        AppointmentRequest supplied = appointment.getRequest();
-        if (supplied.getPatient() == null || supplied.getPatient().getId() != request.getPatient().getId()
-                || !Objects.equals(supplied.getSpecialty(), request.getSpecialty())
-                || supplied.getDurationMinutes() != request.getDurationMinutes() || supplied.getUrgency() != request.getUrgency()
-                || !sameWindows(supplied.getAvailableSlots(), request.getAvailableSlots())
-                || !supplied.getRequiredEquipment().equals(request.getRequiredEquipment())
-                || !Objects.equals(doctor.getSpecialty(), appointment.getDoctor().getSpecialty())
-                || !sameWindows(doctor.getWorkingHours(), appointment.getDoctor().getWorkingHours())
-                || !sameWindows(doctor.getUnavailableSlots(), appointment.getDoctor().getUnavailableSlots())
-                || !room.getEquipment().equals(appointment.getRoom().getEquipment())) {
-            throw new IllegalArgumentException("Assignment references inconsistent problem data");
-        }
+        ScheduleReferenceValidator.validate(problem, List.of(appointment));
+        AppointmentRequest request = appointment.getRequest();
         TimeSlot interval = appointment.getTimeSlot();
         validateWindows(List.of(interval));
         if (!horizon.contains(interval)
                 || !interval.getEnd().equals(interval.getStart().plusMinutes(request.getDurationMinutes()))) {
             throw new IllegalArgumentException("Assignment must preserve duration and fit within the selected week");
         }
-    }
-
-    private static boolean sameWindows(List<TimeSlot> first, List<TimeSlot> second) {
-        Comparator<TimeSlot> order = Comparator.comparing(TimeSlot::getStart).thenComparing(TimeSlot::getEnd);
-        List<TimeSlot> left = first.stream().sorted(order).toList();
-        List<TimeSlot> right = second.stream().sorted(order).toList();
-        if (left.size() != right.size()) {
-            return false;
-        }
-        for (int index = 0; index < left.size(); index++) {
-            if (!left.get(index).getStart().equals(right.get(index).getStart())
-                    || !left.get(index).getEnd().equals(right.get(index).getEnd())) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static List<AppointmentRequest> orderedRequests(OptimizationProblem problem) {
