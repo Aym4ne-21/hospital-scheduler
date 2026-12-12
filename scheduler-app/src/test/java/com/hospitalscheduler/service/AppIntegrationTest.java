@@ -7,9 +7,12 @@ import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.*;
 import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
+import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
+import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.ui.AlgorithmSettingsController;
+import com.hospitalscheduler.ui.LiveRunController;
 import com.hospitalscheduler.ui.WeekCalendarCanvas;
 import org.junit.jupiter.api.Test;
 
@@ -21,11 +24,14 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -355,6 +361,110 @@ class AppIntegrationTest {
         assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100", "1.0", "0.05").isEmpty());
         assertFalse(AlgorithmSettingsController.validateParameters("42", "Algorithme Génétique", "100", "0.95", "1.5").isEmpty());
         assertEquals("", AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100.0", "0.95", "0.05"));
+    }
+
+    // [NOTE] Vérifie Tâche 2 : CRUD complet (création, modification, rechargement, suppression) Départements, Médecins et Salles.
+    @Test
+    void task2CrudDepartmentsDoctorsAndRoomsWithReloadAndDelete() {
+        HospitalDataService service = new HospitalDataService();
+        int initialDepts = service.getDepartments().size();
+        int initialDocs = service.getDoctors().size();
+        int initialRooms = service.getRooms().size();
+
+        // 1. Département : création, modification, protection contre suppression si référencé
+        service.saveDepartment("DEP-DERMA", "Pôle Dermatologie");
+        assertEquals(initialDepts + 1, service.getDepartments().size());
+        service.saveDepartment("DEP-DERMA", "Pôle Dermatologie Avancée");
+        assertEquals(initialDepts + 1, service.getDepartments().size());
+
+        // 2. Médecin : création avec spécialités, horaires 9h-17h, pause 12h-13h et mercredi off (index 2)
+        service.saveDoctor(
+                "DOC-99", "Dr. Salma Test", "s.test@chu.ma", "DEP-DERMA",
+                List.of("CARDIOLOGIE", "PEDIATRIE"), 9, 17, 12, 13, List.of(2));
+        assertEquals(initialDocs + 1, service.getDoctors().size());
+
+        HospitalWeek.Doctor savedDoc = null;
+        for (HospitalWeek.Doctor d : service.getDoctors()) {
+            if ("DOC-99".equals(d.code())) { savedDoc = d; break; }
+        }
+        assertNotNull(savedDoc);
+        assertEquals(4, savedDoc.availability().size()); // 5 jours - 1 jour off
+        assertEquals(4, savedDoc.breaks().size());
+        assertEquals(1, savedDoc.absences().size());
+
+        // 3. Salle : création avec type et équipements
+        service.saveRoom(
+                "ROOM-999", "Salle 999 - Test", "DEP-DERMA", "EXAM",
+                List.of(new HospitalWeek.EquipmentQuantity("ECG", 1), new HospitalWeek.EquipmentQuantity("ECHO", 1)));
+        assertEquals(initialRooms + 1, service.getRooms().size());
+
+        // Protection : DEP-DERMA est référencé par DOC-99 et ROOM-999
+        assertThrows(IllegalArgumentException.class, () -> service.removeDepartment("DEP-DERMA"));
+
+        // 4. Sauvegarde + rechargement complet depuis le repository
+        service.saveCurrentWeekToRepository();
+        assertTrue(service.loadWeekFromRepository(
+                service.getCurrentWeek().hospital().code(), service.getCurrentWeek().startsOn()));
+        assertEquals(initialDocs + 1, service.getDoctors().size());
+        assertEquals(initialRooms + 1, service.getRooms().size());
+
+        // 5. Suppression propre dans l'ordre inverse des dépendances
+        service.removeDoctor("DOC-99");
+        service.removeRoom("ROOM-999");
+        service.removeDepartment("DEP-DERMA");
+        assertEquals(initialDocs, service.getDoctors().size());
+        assertEquals(initialRooms, service.getRooms().size());
+        assertEquals(initialDepts, service.getDepartments().size());
+    }
+
+    // [NOTE] Vérifie Tâche 2 : course parallèle de 2 moteurs via LocalRunManager, réception de RunEvent, Pause/Resume et comparaison.
+    @Test
+    void task2LocalRunManagerRunsTwoEnginesInParallelWithEventsAndComparison() throws Exception {
+        HospitalDataService service = new HospitalDataService();
+        OptimizationProblem problem = service.getCurrentProblem();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(problem, evaluator);
+        OptimizationParameters params = new OptimizationParameters(42L, 60);
+        StoppingPolicy policy = new StoppingPolicy(60, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
+
+        List<RunEvent> receivedEvents = Collections.synchronizedList(new ArrayList<>());
+
+        try (LocalRunManager manager = new LocalRunManager(2)) {
+            SimulatedAnnealingOptimizer sa = new SimulatedAnnealingOptimizer(
+                    new GeometricCooling(50.0, 0.95, 0.05), false, false);
+            GreedyOptimizer greedy = new GreedyOptimizer(constructor);
+
+            RunHandle saHandle = manager.submit(
+                    sa,
+                    control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
+                    receivedEvents::add);
+            RunHandle greedyHandle = manager.submit(
+                    greedy,
+                    control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
+                    receivedEvents::add);
+
+            // Exercice Pause / Resume coopératif sans blocage
+            saHandle.pause();
+            saHandle.resume();
+
+            OptimizationResult saResult = saHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            OptimizationResult greedyResult = greedyHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+            assertNotNull(saResult);
+            assertNotNull(greedyResult);
+            assertEquals(0, saResult.bestFitness().hardViolations());
+            assertEquals(0, greedyResult.bestFitness().hardViolations());
+            assertFalse(receivedEvents.isEmpty());
+
+            // Vérifie le score de tracé et le comparateur de meilleur résultat
+            double scoreHighViol = LiveRunController.computePlotScore(new FitnessBreakdown(2, 10.0));
+            double scoreZeroViol = LiveRunController.computePlotScore(new FitnessBreakdown(0, 500.0));
+            assertTrue(scoreZeroViol < scoreHighViol);
+
+            OptimizationResult winner = LiveRunController.pickBetterResult(greedyResult, saResult);
+            assertNotNull(winner);
+        }
     }
 
     // [NOTE] Helper local de test pour vérifier qu'un planning témoin généré n'a aucun conflit dur.
