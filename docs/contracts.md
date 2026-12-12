@@ -86,6 +86,27 @@ List<AppointmentRequest> requests = problem.getRequests();
 
 `OptimizationProblem` makes defensive copies of the supplied lists. A null list or a null element throws a `NullPointerException`. Algorithms should treat the input problem as read-only and must not mutate shared problem data as a side effect of optimization.
 
+### 4.1 Weekly assignment helpers
+
+The caller supplies the week's Monday explicitly as a `LocalDate`:
+
+```java
+Map<Long, List<Appointment>> domains = AssignmentDomains.build(problem, monday);
+ExhaustiveSolver.solve(problem, evaluator, monday);
+```
+
+`AssignmentDomains` belongs to `scheduler-optimizers`; the independent tiny-instance
+oracle `ExhaustiveSolver` belongs to `scheduler-test-support`. Both reject null
+week starts and non-Monday dates. Availability windows are clipped to
+`[monday.atStartOfDay(), monday.plusWeeks(1).atStartOfDay())`; each appointment
+must fit completely inside that week. An appointment may end exactly at the
+following Monday's midnight. The 15-minute grid checks still apply.
+
+The domain map contains every problem request ID, in problem request order.
+Each value lists that request's compatible doctor/room/time assignments; an
+empty list means it has no valid assignment in the selected week. Duplicate IDs
+are rejected by the shared problem validator rather than overwriting a domain.
+
 ## 5. Fitness evaluation contract
 
 ### 5.1 Evaluator interface
@@ -284,6 +305,55 @@ In this example, `optimizer` is a concrete implementation of `Optimizer` and `ev
 
 All candidates must preserve completeness and the original doctor, room, start and end of each locked assignment. The test optimizer validates these properties before scoring candidates. The tracker does not validate candidates; implementations must enforce the contract when constructing schedules, applying moves or repairing candidates.
 
+### 6.8 Branch-and-bound optimizer
+
+`scheduler-optimizers` supplies `BranchAndBoundOptimizer`. The selected week's
+Monday is explicit, and the optimizer implements the shared `Optimizer` interface:
+
+```java
+BranchAndBoundOptimizer optimizer = new BranchAndBoundOptimizer(monday);
+OptimizationResult result = optimizer.optimize(request, listener);
+
+// Reuse a fitness already computed for this exact initial schedule/problem/configuration.
+OptimizationResult cachedResult = optimizer.optimize(request, initialFitness, listener);
+```
+
+The cached overload trusts the caller's fitness and does not evaluate the initial
+schedule again. Its evaluation counter includes that supplied baseline evaluation.
+Each run keeps its own state, preserving the input schedule and problem.
+
+The search visits requests in problem order and domain options in their generated
+order. It skips options overlapping an assigned appointment for the same doctor,
+room or patient. Every request keeps its full valid domain; the starting schedule
+provides an incumbent, without fixing any appointment. This optimizer requires
+`request.lockedRequestIds()` to be empty (`Set.of()`); nonempty lock sets are
+rejected. Other shared APIs retain their lock support. A feasible starting schedule
+must belong to the selected week's grid and valid domains.
+
+Rejecting locks does not satisfy the common optimizer contract. The current
+`BranchAndBoundContractTest` overrides the inherited lock-preservation check to
+assert rejection; passing that suite does not establish lock compliance.
+
+For `DefaultFitnessEvaluator`, a branch's lower bound is
+`waitWeight * waitingCostOfAssignedAppointments`. The evaluator exposes this as
+`waitingCostLowerBound(partialSchedule)`, reusing its waiting formula. Remaining
+waiting, idle gaps and workload imbalance are bounded by zero. A branch is pruned
+when this bound is at least the current feasible incumbent's soft cost. Other
+evaluator implementations use a conservative zero bound because their objective
+is not known. Full fitness evaluation is performed only for complete search leaves.
+
+One iteration is one visited search node, including the root and bound-pruned
+nodes. Time, iteration and stagnation limits, cancellation, pause/resume and thread
+interruption use the shared controls. The search checks controls before domain
+preparation, while preparing request domains for search, and within recursion and
+option loops. Domain generation itself completes before the next control check.
+
+Completed search returns `OPTIMAL` if a feasible schedule exists, or `INFEASIBLE`
+otherwise. An interrupted or limited search reports `FEASIBLE` or
+`NO_FEASIBLE_SOLUTION_FOUND`, without a proof claim. As required by the shared
+contract, the complete initial schedule remains the fallback when no feasible
+solution is found; its nonzero hard score must not be presented as a valid booking.
+
 ## 7. Cross-component integration requirements
 
 1. **Single model:** All components exchange the shared domain types rather than maintaining incompatible copies of schedules or requests.
@@ -295,16 +365,17 @@ All candidates must preserve completeness and the original doctor, room, start a
 
 ## 8. Verification
 
-The core includes JUnit tests for domain behavior, request validation, result invariants, schedule completeness, fitness diagnostics/ordering, lifecycle control, and canonical serialization. A test-only `FakeOptimizer(List<List<Schedule>> batches)` obtains evaluator, policy, control and locks from the request and uses predetermined candidates to exercise integration. It never certifies optimality or infeasibility. The fake detects thread interruption at stopping checkpoints, including interruption during paused waits, and preserves the interrupt flag when returning `INTERRUPTED`. Cooperative cancellation reports `CANCELLED`. Interruption is cooperative: an evaluation already running must return before the next checkpoint can detect it.
+The core includes JUnit tests for domain behavior, request validation, result invariants, schedule completeness, fitness diagnostics/ordering, lifecycle control, and canonical serialization. The `scheduler-test-support` artifact publishes `AbstractOptimizerContractTest`; concrete subclasses execute its tests through JUnit. Its baseline contract tests and test-only `FakeOptimizer(List<List<Schedule>> batches)` reside in test-support's test sources. The fake obtains evaluator, policy, control and locks from the request and uses predetermined candidates to exercise integration. It never certifies optimality or infeasibility. The fake detects thread interruption at stopping checkpoints, including interruption during paused waits, and preserves the interrupt flag when returning `INTERRUPTED`. Cooperative cancellation reports `CANCELLED`. Interruption is cooperative: an evaluation already running must return before the next checkpoint can detect it.
 
 From the repository root on Windows:
 
 ```powershell
 .\mvnw.cmd -o -pl scheduler-core -am test
+.\mvnw.cmd -o -B -ntp -pl scheduler-optimizers,scheduler-test-support -am test
 .\mvnw.cmd -o test
 ```
 
-A successful build verifies the compiled core and its current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.
+Run using Java 17. The `-o` flag enables offline Maven execution and requires dependencies to be available in the local cache. A successful build verifies the compiled modules and their current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.
 
 PostgreSQL migrations, database setup and the four-PC verification checklist are
 documented in the [persistence module](../scheduler-persistence/README.md).
@@ -327,8 +398,8 @@ optimizer interfaces remain the integration authority.
 `HospitalWeek` is the richer editing data contract. `ScheduleSnapshot` represents
 storage metadata and assignment IDs; its score/history use `FitnessBreakdown`.
 Optimizer code continues to consume `OptimizationProblem`, `Schedule` and
-`OptimizationResult`. V004 preserves both score components, every history entry
-and optimizer status. Legacy scalar scores remain available without automatic
+`OptimizationResult`. The consolidated V002 defines both score components, every
+history entry, optimizer status, execution metadata and diagnostics directly. Legacy scalar scores remain available without automatic
 conversion into unknown hard/soft values.
 
 See [repository usage and mapping rules](../scheduler-persistence/docs/database-setup.md#shared-core-integration).
@@ -338,4 +409,39 @@ entities. Scoped resources require hospital code plus entity code; shared patien
 and catalogs use global codes. Missing records return false; external references
 raise `HospitalEntityInUseException`. Each deletion includes its owned details in
 one transaction while preserving saved schedule history.
-Run using Java 17. The `-o` flag enables offline Maven execution and requires dependencies to be available in the local cache; omit it if dependencies must be resolved. A successful build verifies the compiled modules and their current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.
+
+## 10. Deterministic Greedy construction
+
+`com.hospitalscheduler.optimization.greedy` in `scheduler-optimizers` provides:
+
+```java
+new GreedyScheduleConstructor(LocalDate weekStart);
+Schedule construct(OptimizationProblem problem, FitnessEvaluator evaluator);
+Schedule construct(OptimizationProblem problem, FitnessEvaluator evaluator,
+                   List<Appointment> lockedAppointments);
+new GreedyOptimizer(GreedyScheduleConstructor constructor);
+```
+
+The week starts on the supplied Monday at local midnight and ends at the next Monday, exclusively. All interval boundaries must have zero seconds/nanoseconds and align to 15 minutes. Durations must be positive multiples of 15 minutes and no longer than the week. Malformed values are rejected without rounding. Availability, working and unavailability intervals may extend outside this week: their original boundaries are validated and retained, while candidate appointments are restricted to the week. No input interval is silently rewritten. Empty patient availability is an infeasible domain, not unrestricted availability.
+
+Seeds must be structurally complete, preserve the problem's operational request/resource data, and have exact requested durations within the selected week. Equivalent separately instantiated references are accepted; inconsistent same-ID references are rejected. Locks passed to standalone construction may cover only a subset of requests; duplicate or unknown lock IDs are rejected. Valid locked appointment objects are preserved exactly, including medical conflicts between locks.
+
+Requests are processed by descending urgency, then ascending request ID. Search order is ascending start time, doctor ID, then room ID. A candidate must fit entirely within one patient window and one doctor working interval, avoid all doctor unavailability, satisfy specialty/equipment requirements, and avoid doctor, room and patient collisions with locks and already constructed assignments. Intervals are half-open; adjacency is permitted. Unprocessed seed assignments maintain completeness but do not reserve resources during construction.
+
+If no feasible placement exists, fallback evaluates at most three distinct complete schedules for that request, in this order:
+
+1. Its existing structurally valid seed assignment.
+2. The first candidate satisfying all individual medical constraints while ignoring collisions. If none exists, choose the lowest-ID matching-specialty doctor and equipment-compatible room (or lowest IDs if unavailable), at the earliest patient-window start that accommodates the duration inside the week, otherwise week start.
+3. Those preferred resources at week start.
+
+Fallback uses the supplied evaluator and strict lexicographic comparison; ties preserve the earlier choice. Every candidate preserves all other assignments and locks. This is a bounded heuristic, not a search for the optimal infeasible assignment. Without a supplied seed, standalone construction first creates a complete scaffold using the preferred-resource rule and provided locks. Scaffolding itself invokes no evaluator. The constructor returns its final construction, even when an earlier candidate scored better. `GreedyOptimizer` independently retains the best of the supplied initial schedule and every scored complete candidate through `OptimizationRunTracker`.
+
+One iteration finalizes one unlocked request. There is one construction pass; locked requests consume no iterations, and excess quota does not repeat the pass. Every evaluator invocation is counted once, including the optimizer's baseline evaluation. There is one construction evaluation for a feasible placement and at most three for fallback. Thus a full optimizer pass makes at most `1 + 3U` evaluations for `U` unlocked requests. The standalone constructor makes at most `3U` calls. It needs no `OptimizationRequest`, so it can supply the mandatory complete initial schedule to any optimizer. Shared seed preparation may precede creation of a fresh `RunControl` only when the same timing convention applies to every compared method.
+
+Before construction, between placements, within candidate/collision scans and around evaluator calls, the optimizer checks limits, interruption and cooperative run control. Existing limit precedence is time, iteration, stagnation; limits are checked before interruption/cancellation. Interruption is checked before and after a paused checkpoint, and its flag is preserved. An evaluation already running and finite input-validation/sorting work cannot be preempted. Zero quota still scores and publishes the initial schedule. Mid-placement stops retain a complete global best and publish evaluated partial-iteration progress without advancing the iteration count. Status is derived from the retained best and is only `FEASIBLE` or `NO_FEASIBLE_SOLUTION_FOUND`; natural exhaustion reports `COMPLETED`, never proof of optimality or infeasibility.
+
+For `N` requests, `D` doctors, `R` rooms and `T <= 672` grid starts, candidate search performs at most `O(N*T*D*R*(N+W))` work, where `W` bounds interval checks. Full scoring is performed only `O(N)` times, not for every resource-time combination; the shared evaluator's own cost is additional. Schedules and placement state require `O(N + D + R)` working storage, excluding progress history and input data. Cancellation latency includes one evaluator call and finite work between checkpoints.
+
+The implementation uses the existing local civil-time model. It adds no time zone, room-type or room-availability attributes and makes no DST-aware elapsed-duration guarantee. Shared horizon/grid validation and time-zone conversion remain integration requirements. The existing evaluator's overlapping-unavailability soft-cost behavior and scalar-energy bound require separate review; Greedy does not change either formula or use scalar energy. Its fitness configuration must remain fixed during execution. Persistence-backed service orchestration, UI threading and native packaging are separate integrations.
+
+Test-support depends on core. Optimizers depends on test-support only in test scope; JUnit is not an optimizer production dependency. The baseline fake contract and inherited Greedy contract are executed as concrete JUnit test classes, without a core-to-test-support dependency or duplicated contract.

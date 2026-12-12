@@ -235,6 +235,15 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
     // ================================================================================
     // Soft Costs
     // ================================================================================
+    /**
+     * Lower bound for any completion that keeps these assignments fixed.
+     * Remaining waiting, idle gaps and workload imbalance contribute at least zero.
+     */
+    public double waitingCostLowerBound(Schedule partialSchedule) {
+        Objects.requireNonNull(partialSchedule, "Partial schedule cannot be null");
+        return waitWeight * computeUrgentWaitingCost(partialSchedule.getAppointments());
+    }
+
     private double computeSoftCost(OptimizationProblem problem, Schedule schedule) {
         List<Appointment> appointments = schedule.getAppointments();
 

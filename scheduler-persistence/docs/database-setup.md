@@ -32,29 +32,24 @@ JDBC connection example.
 
 ## Migrations
 
-`src/main/resources/db/migration/V001__hospital_and_availability.sql` creates
-the hospital, department, specialty, doctor, room, equipment, patient, request
-and availability schema. It installs `btree_gist`, adds foreign keys and duration
-checks, and uses finite half-open time ranges.
+The development baseline contains exactly two migrations:
 
-`V002__schedules.sql` adds algorithms, hospital weeks, saved schedules, candidate
-assignments and confirmed reservations. Running the same migration command on a
-V001 database applies V002–V004 and preserves valid existing data. All four
-versions should be recorded in the migration journal. V003 adds global doctor
-and room GiST exclusions to confirmed reservations; candidate overlaps remain
-allowed. Existing conflicting confirmations make V003 fail and roll back, so
-resolve those bookings explicitly before retrying.
+- `V001__hospital.sql` implements J1-IL: business entities, joins, availability,
+  duration checks, foreign keys and `btree_gist`.
+- `V002__schedules.sql` implements J2-IL: candidate/confirmed separation,
+  algorithm/parameters/seed/fitness metadata, assignment batches, and global
+  doctor/room GiST exclusions on confirmations. Current core result/history,
+  execution counters, durations and diagnostics are defined directly here.
 
-V004 adds the shared `FitnessBreakdown` components, optimizer status, ordered
-fitness history and the saved time-zone context. Legacy scalar scores are retained
-in `final_fitness`; their hard/soft components are left unknown. New writes use
-`hard_violations` and `soft_cost`. There are 25 hospital-schema tables after V004.
+There are 19 hospital-schema tables after V001 and 27 after V002. Only versions
+1 and 2 should appear in the journal. Applying V002 to the new V001 preserves
+hospital data. Replaying both files leaves the journal unchanged.
 
-If an earlier development database already records the removed
-`V002__schedules_and_reservations.sql`, this V002 will be rejected because its
-filename/checksum differs. Use a fresh development database for this revised
-sequence; preserve any needed data first. Do not edit the migration journal to
-bypass that protection.
+This replaces the previous development migration chain. Existing databases with
+old filenames/checksums require a fresh database; preserve needed data before
+switching. Do not edit the journal to bypass checksum protection. No existing
+database is automatically reset. Future changes after adopting this baseline
+must use new numbered migrations.
 
 The supplied Bash/psql runner applies numbered migrations in one transaction,
 uses an advisory lock and records SHA-256 checksums in
@@ -74,7 +69,7 @@ bash mvnw -pl scheduler-persistence -am -Ppersistence-it verify
 
 The first command runs the reactor and unit tests without Docker. The
 `persistence-it` profile runs `MigrationIT` with a fresh Testcontainers database.
-Its migration tests check a fresh schema, V001 upgrade without data loss, replay,
+Its migration tests check a fresh schema, V001 upgrade without data loss, replay and checksum protection,
 foreign keys, negative request duration, overlapping candidates, confirmation
 references and invalid metadata/bounds. Docker access is required for the second
 command.
@@ -230,17 +225,16 @@ which exercises the actual Bash runner inside a Docker container.
 
 ## Confirmed overlap constraints
 
-Run `bash scripts/docker-database.sh migrate` from this module to apply V003 to
-the local Compose database. It does not run automatically at application startup.
-V001 and V002 remain unchanged. See the [schema guide](database-schema.md#day-2-task-3-confirmed-resource-exclusions)
-for the two constraint names and their behavior.
+The exclusions are created directly by V002. Run
+`bash scripts/docker-database.sh migrate` from this module before using the
+repositories. See the [schema guide](database-schema.md#day-2-task-3-confirmed-resource-exclusions)
+for their names and behavior.
 
 `ConfirmationConstraintsIT` covers doctor-only and room-only collisions across
-versions, adjacent bookings, independent resources, updates, valid V002 upgrades,
-invalid existing data with atomic rollback, and simultaneous confirmations after
-both commit and rollback. It shares the disposable database lifecycle with the
-repository tests and supports the same native JDBC properties.
-
+versions, adjacent bookings, independent resources, updates, transaction rollback
+and simultaneous confirmations after commit and rollback. It uses disposable
+PostgreSQL databases and supports the same native JDBC properties as the
+repository tests.
 
 ## Shared-core integration
 
@@ -252,8 +246,13 @@ ScheduleRepository schedules = new ScheduleRepositoryJdbc(dataSource);
 LocalDate monday = LocalDate.of(2026, 11, 23);
 OptimizationProblem problem = hospitals.loadProblem("hospital-code", monday).orElseThrow();
 OptimizationParameters parameters = new OptimizationParameters(42L, 100);
+// The application supplies a complete initial schedule for this problem.
+Schedule initialSchedule = schedules.loadSchedule("initial-candidate", problem).orElseThrow();
 OptimizationResult result = optimizer.optimize(
-    new OptimizationRequest(problem, parameters), progress -> {});
+    new OptimizationRequest(problem, parameters, new DefaultFitnessEvaluator(),
+        initialSchedule, Set.of(),
+        new StoppingPolicy(parameters.maxIterations(), Optional.empty(), OptionalInt.empty()),
+        new RunControl()), progress -> {});
 
 ScheduleSnapshot.RunMetadata metadata = new ScheduleSnapshot.RunMetadata(
     "candidate-001", "hospital-code", monday,
@@ -265,7 +264,8 @@ Schedule restoredSchedule = schedules.loadSchedule("candidate-001", problem).orE
 ```
 
 The example assumes a configured `DataSource` and an `Optimizer` supplied by the
-application. No JDBC or JavaFX dependency enters the shared domain. Editing can
+application, plus an existing complete `initial-candidate` for that problem.
+No JDBC or JavaFX dependency enters the shared domain. Editing can
 continue through `loadWeek`/`saveWeek`, preserving additional database fields.
 
 `CoreModelMapper` maps specialty/equipment codes consistently to core strings,
@@ -301,9 +301,12 @@ reinterpret saved appointments. Sub-microsecond values remain unsupported.
 
 ## Schedule repository
 
-`saveResult` saves the shared `Schedule`, both `FitnessBreakdown` components,
-every history entry in order and the exact `OptimizationResult.status` in one
-transaction. Optimizer status is independent of lifecycle CANDIDATE/CONFIRMED.
+`saveResult` saves the shared `Schedule`, both `FitnessBreakdown` components and
+their violation diagnostics, every history entry in order, and the exact typed
+`OptimizationResult.status` in one transaction. Stop reason, completed iterations,
+evaluation count, active elapsed time and wall elapsed time are also preserved.
+Durations retain seconds and nanoseconds without rounding. Optimizer status is
+independent of lifecycle CANDIDATE/CONFIRMED.
 Lock IDs accompany the result because the current core `Schedule` has no lock
 field. A lock must reference an included request. `loadResult` reconstructs the
 shared appointments using the actual objects from the supplied matching
@@ -314,7 +317,7 @@ The lower-level `saveCandidate(ScheduleSnapshot)` remains available for storing
 candidate data without an optimizer run. Its `finalFitness` now uses the shared
 `FitnessBreakdown`, with optional history/status. Legacy scalar-only versions
 remain readable through `load()` and their `legacyFitness()` value. `loadResult`
-refuses to invent missing score components or optimizer status; `loadSchedule`
+refuses to invent missing score components, optimizer status or execution metadata; `loadSchedule`
 can still reconstruct their appointments given a matching problem.
 
 The hospital and referenced requests/resources must already exist. Each saved
@@ -330,15 +333,14 @@ Assignments are batch-inserted, one per request per version, with valid IDs from
 the same hospital. Resource conflicts and incomplete candidates remain
 representable for fitness evaluation. The service still owns completeness,
 feasibility and lock-preservation rules. A failed statement or invalid reference
-rolls back metadata, assignments and history. SQL failures are wrapped in
+rolls back metadata, assignments, history, diagnostics and execution data. SQL failures are wrapped in
 `ScheduleRepositoryException`; validation failures use `IllegalArgumentException`.
 
-Loads use three grouped queries for assignments, history and metadata, with
+Loads use four grouped queries for assignments, history, diagnostics and metadata, with
 repeatable-read consistency. Versions are ordered by creation timestamp/ID;
 assignments by request ID. Unknown codes return empty; unknown hospital/weeks
 return empty lists. The candidate API does not publish operational reservations.
 
-Temporary validation checked the shared optimizer/result round trip, legacy-score
-upgrade, history, object identity and saved time zones. Those temporary checks and
-their generated outputs were removed after use. The committed repository,
-migration and exclusion tests remain the project's maintained test suite.
+The committed repository tests cover full optimizer-result round trips, all
+statuses and stop reasons, ordered diagnostic history, object identity, saved
+time zones, legacy reads and rollback. Migration tests include the V001-to-V002 upgrade, replay and checksum protection.

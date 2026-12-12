@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "metadata": {
+    "source": "DemoInstanceFactory",
+    "requestCount": 6,
+    "seed": null,
+    "profile": "DEMO"
+  },
+  "hospital": {"id": 0, "code": "CHU-DEMO", "name": "CHU Ibn Sina — Démo", "timeZone": "Africa/Casablanca"},
+  "startsOn": "2026-11-23",
+  "departments": [
+    {"id": 0, "code": "DEP-CARDIO", "name": "Pôle Cardiovasculaire"},
+    {"id": 0, "code": "DEP-PEDIA", "name": "Pôle Pédiatrie"},
+    {"id": 0, "code": "DEP-NEURO", "name": "Pôle Neurosciences"},
+    {"id": 0, "code": "DEP-GEN", "name": "Pôle Médecine Générale"}
+  ],
+  "specialties": [
+    {"id": 0, "code": "CARDIOLOGIE", "departmentCode": "DEP-CARDIO", "name": "Cardiologie"},
+    {"id": 0, "code": "PEDIATRIE", "departmentCode": "DEP-PEDIA", "name": "Pédiatrie"},
+    {"id": 0, "code": "NEUROLOGIE", "departmentCode": "DEP-NEURO", "name": "Neurologie"},
+    {"id": 0, "code": "MEDECINE_GENERALE", "departmentCode": "DEP-GEN", "name": "Médecine Générale"}
+  ],
+  "roomTypes": [
+    {"id": 0, "code": "CONSULT", "name": "Salle de consultation"},
+    {"id": 0, "code": "EXAM", "name": "Salle d'examen spécialisé"}
+  ],
+  "equipment": [
+    {"id": 0, "code": "ECG", "name": "Électrocardiographe"},
+    {"id": 0, "code": "ECHO", "name": "Échographe"},
+    {"id": 0, "code": "PESE_BEBE", "name": "Pèse-bébé pédiatrique"},
+    {"id": 0, "code": "EEG", "name": "Électroencéphalographe"},
+    {"id": 0, "code": "TENSIOMETRE", "name": "Tensiomètre numérique"}
+  ],
+  "doctors": [
+    {"id": 0, "code": "DOC-01", "departmentCode": "DEP-CARDIO", "displayName": "Dr. Sarah Benali", "email": "s.benali@chu.ma", "specialtyCodes": ["CARDIOLOGIE"], "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "absences": [{"startsAt": "2026-11-25T13:00:00Z", "endsAt": "2026-11-25T17:00:00Z", "reason": "Staff hospitalier / Congrès"}], "breaks": [{"startsAt": "2026-11-23T11:00:00Z", "endsAt": "2026-11-23T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-24T11:00:00Z", "endsAt": "2026-11-24T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-25T11:00:00Z", "endsAt": "2026-11-25T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-26T11:00:00Z", "endsAt": "2026-11-26T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-27T11:00:00Z", "endsAt": "2026-11-27T12:00:00Z", "label": "Pause déjeuner"}]},
+    {"id": 0, "code": "DOC-02", "departmentCode": "DEP-PEDIA", "displayName": "Dr. Marc Dubois", "email": "m.dubois@chu.ma", "specialtyCodes": ["PEDIATRIE"], "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "absences": [], "breaks": [{"startsAt": "2026-11-23T11:00:00Z", "endsAt": "2026-11-23T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-24T11:00:00Z", "endsAt": "2026-11-24T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-25T11:00:00Z", "endsAt": "2026-11-25T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-26T11:00:00Z", "endsAt": "2026-11-26T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-27T11:00:00Z", "endsAt": "2026-11-27T12:00:00Z", "label": "Pause déjeuner"}]},
+    {"id": 0, "code": "DOC-03", "departmentCode": "DEP-NEURO", "displayName": "Dr. Leila Mansouri", "email": "l.mansouri@chu.ma", "specialtyCodes": ["NEUROLOGIE"], "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "absences": [], "breaks": [{"startsAt": "2026-11-23T11:00:00Z", "endsAt": "2026-11-23T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-24T11:00:00Z", "endsAt": "2026-11-24T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-25T11:00:00Z", "endsAt": "2026-11-25T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-26T11:00:00Z", "endsAt": "2026-11-26T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-27T11:00:00Z", "endsAt": "2026-11-27T12:00:00Z", "label": "Pause déjeuner"}]},
+    {"id": 0, "code": "DOC-04", "departmentCode": "DEP-GEN", "displayName": "Dr. Karim Tazi", "email": "k.tazi@chu.ma", "specialtyCodes": ["MEDECINE_GENERALE"], "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "absences": [], "breaks": [{"startsAt": "2026-11-23T11:00:00Z", "endsAt": "2026-11-23T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-24T11:00:00Z", "endsAt": "2026-11-24T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-25T11:00:00Z", "endsAt": "2026-11-25T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-26T11:00:00Z", "endsAt": "2026-11-26T12:00:00Z", "label": "Pause déjeuner"}, {"startsAt": "2026-11-27T11:00:00Z", "endsAt": "2026-11-27T12:00:00Z", "label": "Pause déjeuner"}]}
+  ],
+  "rooms": [
+    {"id": 0, "code": "ROOM-101", "departmentCode": "DEP-CARDIO", "roomTypeCode": "EXAM", "name": "Salle 101 - Cardio", "equipment": [{"equipmentCode": "ECG", "quantity": 1}, {"equipmentCode": "ECHO", "quantity": 1}, {"equipmentCode": "TENSIOMETRE", "quantity": 1}]},
+    {"id": 0, "code": "ROOM-102", "departmentCode": "DEP-PEDIA", "roomTypeCode": "CONSULT", "name": "Salle 102 - Pédiatrie", "equipment": [{"equipmentCode": "PESE_BEBE", "quantity": 1}, {"equipmentCode": "TENSIOMETRE", "quantity": 1}]},
+    {"id": 0, "code": "ROOM-201", "departmentCode": "DEP-NEURO", "roomTypeCode": "EXAM", "name": "Salle 201 - Neuro & Polyvalente", "equipment": [{"equipmentCode": "EEG", "quantity": 1}, {"equipmentCode": "TENSIOMETRE", "quantity": 1}]}
+  ],
+  "patients": [
+    {"id": 0, "code": "PAT-001", "displayName": "Amina El Idrissi", "email": "amina.idrissi@mail.ma", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "preferences": []},
+    {"id": 0, "code": "PAT-002", "displayName": "Youssef Alaoui", "email": "youssef.alaoui@mail.ma", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T11:00:00Z"}], "preferences": []},
+    {"id": 0, "code": "PAT-003", "displayName": "Fatima Zahra Bennani", "email": "fz.bennani@mail.ma", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "preferences": []},
+    {"id": 0, "code": "PAT-004", "displayName": "Omar Kabbaj", "email": "omar.kabbaj@mail.ma", "availability": [{"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}], "preferences": []},
+    {"id": 0, "code": "PAT-005", "displayName": "Salma Chraibi", "email": "salma.chraibi@mail.ma", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "preferences": []},
+    {"id": 0, "code": "PAT-006", "displayName": "Hassan Berrada", "email": "hassan.berrada@mail.ma", "availability": [{"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "preferences": []}
+  ],
+  "requests": [
+    {"id": 0, "code": "REQ-001", "patientCode": "PAT-001", "specialtyCode": "CARDIOLOGIE", "requiredRoomTypeCode": null, "durationMinutes": 30, "urgency": "URGENT", "requestedAt": "2026-11-21T08:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "equipment": [{"equipmentCode": "ECG", "quantity": 1}]},
+    {"id": 0, "code": "REQ-002", "patientCode": "PAT-002", "specialtyCode": "PEDIATRIE", "requiredRoomTypeCode": null, "durationMinutes": 30, "urgency": "ROUTINE", "requestedAt": "2026-11-21T08:01:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-25T07:00:00Z", "endsAt": "2026-11-25T11:00:00Z"}], "equipment": [{"equipmentCode": "PESE_BEBE", "quantity": 1}]},
+    {"id": 0, "code": "REQ-003", "patientCode": "PAT-003", "specialtyCode": "NEUROLOGIE", "requiredRoomTypeCode": null, "durationMinutes": 60, "urgency": "URGENT", "requestedAt": "2026-11-21T08:02:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "equipment": [{"equipmentCode": "EEG", "quantity": 1}]},
+    {"id": 0, "code": "REQ-004", "patientCode": "PAT-004", "specialtyCode": "CARDIOLOGIE", "requiredRoomTypeCode": null, "durationMinutes": 45, "urgency": "PRIORITY", "requestedAt": "2026-11-21T08:03:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}, {"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}], "equipment": [{"equipmentCode": "ECHO", "quantity": 1}]},
+    {"id": 0, "code": "REQ-005", "patientCode": "PAT-005", "specialtyCode": "PEDIATRIE", "requiredRoomTypeCode": null, "durationMinutes": 30, "urgency": "PRIORITY", "requestedAt": "2026-11-21T08:04:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-23T07:00:00Z", "endsAt": "2026-11-23T17:00:00Z"}, {"startsAt": "2026-11-24T07:00:00Z", "endsAt": "2026-11-24T17:00:00Z"}], "equipment": []},
+    {"id": 0, "code": "REQ-006", "patientCode": "PAT-006", "specialtyCode": "MEDECINE_GENERALE", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "ROUTINE", "requestedAt": "2026-11-21T08:05:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-26T07:00:00Z", "endsAt": "2026-11-26T17:00:00Z"}, {"startsAt": "2026-11-27T07:00:00Z", "endsAt": "2026-11-27T17:00:00Z"}], "equipment": [{"equipmentCode": "TENSIOMETRE", "quantity": 1}]}
+  ]
+}

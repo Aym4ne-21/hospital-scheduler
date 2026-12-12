@@ -52,9 +52,9 @@ applies files in numeric order, records SHA-256 checksums, takes an advisory loc
 and runs the migration sequence in one transaction. Applied files must retain
 their contents; subsequent changes use a new version.
 
-The plan's illustrative V001 filename differs from the descriptive filename in
-the repository. Its implemented purpose matches the Day 1 task; renaming an
-already applied migration would break the recorded filename/checksum contract.
+The baseline now follows the plan's V001/V002 filenames. It replaces the old
+development migration chain and requires a fresh database for installations with
+old filenames/checksums; no existing database is automatically reset.
 
 ## 3. Migration inventory
 
@@ -63,23 +63,18 @@ All migrations are in
 
 | Version | File | Purpose |
 |---|---|---|
-| V001 | [V001__hospital_and_availability.sql](../scheduler-persistence/src/main/resources/db/migration/V001__hospital_and_availability.sql) | Hospital, departments, specialties, doctors, rooms, equipment, patients, requests, availability, absences, breaks and preferences. Includes joins, foreign keys, duration/bounds checks and `btree_gist`. |
-| V002 | [V002__schedules.sql](../scheduler-persistence/src/main/resources/db/migration/V002__schedules.sql) | Algorithm metadata, hospital weeks, saved schedule versions, candidate assignments and confirmed appointments. |
-| V003 | [V003__confirmed_appointment_exclusions.sql](../scheduler-persistence/src/main/resources/db/migration/V003__confirmed_appointment_exclusions.sql) | Global doctor/room overlap exclusions on confirmed appointments. |
-| V004 | [V004__core_fitness_contract.sql](../scheduler-persistence/src/main/resources/db/migration/V004__core_fitness_contract.sql) | Shared fitness components, optimizer status, ordered score history and saved time zone. Preserves legacy scalar scores. |
-
-There are **25 tables in the `hospital` schema** after V004: 19 from V001, five
-from V002 and one from V004. V003 adds constraints rather than tables. The public
-migration journal is separate.
-
-V004 was added to preserve Aymane's actual fitness/result contract. It avoids
-editing V001–V003 or guessing the components of existing scalar scores.
+| V001 | [V001__hospital.sql](../scheduler-persistence/src/main/resources/db/migration/V001__hospital.sql) | Hospital, departments, specialties, doctors, rooms, equipment, patients, requests, availability, absences, breaks and preferences. Includes joins, foreign keys, duration/bounds checks and `btree_gist`. |
+| V002 | [V002__schedules.sql](../scheduler-persistence/src/main/resources/db/migration/V002__schedules.sql) | Algorithm metadata, hospital weeks, saved schedule versions, candidate assignments, confirmed appointments with GiST exclusions, and core result storage. |
+There are **27 tables in the `hospital` schema**: 19 from V001 and eight
+from V002. V002 includes the confirmation exclusions and the current core
+fitness/history/execution/diagnostic fields directly. The public journal is
+separate. Experiment schemas remain later work.
 
 ## 4. Day 2: requirements and implementation
 
 | Planned task | What exists | Review status |
 |---|---|---|
-| Complete business/availability migrations and V002, separating candidate and confirmed data. | V001/V002 provide the data structure; V003 adds reservation protection; V004 aligns result storage with the shared core. | Implemented; fresh migration and upgrade checks passed. |
+| Complete business/availability migrations and V002, separating candidate and confirmed data. | V001 defines business data; V002 defines schedules, reservation protection and current core result storage. | Implemented; fresh migration and upgrade checks passed. |
 | Write `HospitalRepositoryJdbc`, load a week and save editing entities transactionally. | Weekly loading, atomic upserts, scoped window updates, shared-core problem loading and explicit full-record deletion. | Implemented; maintained repository tests passed, with additional temporary deletion checks. |
 | Add doctor/room GiST exclusions; prepare `ScheduleRepositoryJdbc` and candidate batches. | Two global exclusions plus immutable candidate versions, batch assignment inserts, metadata/history persistence and schedule/result reload. | Implemented; overlap, concurrency, batch and rollback checks passed. |
 | Run Testcontainers CRUD/time/FK/overlap/rollback tests and deliver DB fixtures. | Four maintained integration suites; their setup/fixture methods create isolated data. Your full Docker run passed. Additional temporary checks were removed after validation. | Execution verified; review and final evidence/fixture handoff remain to be agreed. |
@@ -195,16 +190,16 @@ The latest user-run command was:
 bash mvnw -pl scheduler-persistence -am -Ppersistence-it verify
 ```
 
-The inspected XML reports recorded:
+Current clean verification (`bash mvnw -Ppersistence-it clean verify`) recorded:
 
 | Suite | Tests | Main coverage |
 |---|---:|---|
-| Core unit tests | 18 | Domain behavior, completeness, fitness ordering and optimizer contracts. |
-| `MigrationIT` | 6 | Fresh database, V001 upgrade, replay, basic FK/duration rules, candidate structure and metadata validation. |
+| Core unit tests | 112 | Domain behavior, completeness, fitness ordering and optimizer contracts. |
+| `MigrationIT` | 7 | Fresh database, V001 upgrade, replay/checksum protection, FK/duration rules, candidate structure and metadata validation. |
 | `HospitalRepositoryJdbcIT` | 7 | Editing round trips, updates, rollback, window references, hospital scoping, week boundaries and clock-change weeks. |
-| `ScheduleRepositoryJdbcIT` | 8 | 150-assignment batch, metadata/locks/time, versions, JSON validation, batch rollback, immutable codes and hospital scoping. |
-| `ConfirmationConstraintsIT` | 7 | Doctor/room conflicts, adjacency, updates, legacy conflicts and concurrent commit/rollback. |
-| **Total** | **46** | **Zero failures, errors or skips.** |
+| `ScheduleRepositoryJdbcIT` | 12 | 150-assignment batch, full core results and diagnostics, metadata/locks/time, versions, JSON validation, rollback and hospital scoping. |
+| `ConfirmationConstraintsIT` | 7 | Doctor/room conflicts, adjacency, updates, transaction rollback and concurrent commit/rollback. |
+| **Total** | **145** | **Zero failures, errors or skips.** |
 
 All four integration suites used Docker/Testcontainers: no native JDBC override
 was present. Maven's Java runtime was `17.0.19`. A full six-module build also
@@ -241,8 +236,7 @@ prove the plan's TDD process was followed.
 - [ ] Align the evidence handoff with the plan's requested per-day
   `docs/proofs/Jx-NOM.md` notes. The current module-level J1 note and this report
   consolidate results; a dedicated J2 proof note has not been created.
-- [ ] Review and commit all intended files, including currently untracked V004,
-  `CoreModelMapper` and `HospitalEntityInUseException`; then push/open the PR.
+- [ ] Review and commit the consolidated migrations and related changes; then push/open the PR.
 
 Implementation is ready for this review. Formal acceptance is still pending the
 checks above.
