@@ -51,3 +51,7 @@ core-result round trips, confirmations, concurrency and rollback.
 
 See [setup](docs/database-setup.md), [schema](docs/database-schema.md),
 [team setup](docs/team-setup.md) and [decisions](docs/decisions.md).
+
+## Experiment results
+
+See [experiment storage and the exact reference](docs/experiment-storage.md) for the V003 migration, repository API, six-request optimum and remaining integration work.
