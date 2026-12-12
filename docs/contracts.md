@@ -95,7 +95,7 @@ Map<Long, List<Appointment>> domains = AssignmentDomains.build(problem, monday);
 ExhaustiveSolver.solve(problem, evaluator, monday);
 ```
 
-`AssignmentDomains` belongs to `scheduler-optimizers`; the independent tiny-instance
+`AssignmentDomains` belongs to `scheduler-optimizers`, in `optimization.branchandbound`; the independent tiny-instance
 oracle `ExhaustiveSolver` belongs to `scheduler-test-support`. Both reject null
 week starts and non-Monday dates. Availability windows are clipped to
 `[monday.atStartOfDay(), monday.plusWeeks(1).atStartOfDay())`; each appointment
@@ -307,7 +307,7 @@ All candidates must preserve completeness and the original doctor, room, start a
 
 ### 6.8 Branch-and-bound optimizer
 
-`scheduler-optimizers` supplies `BranchAndBoundOptimizer`. The selected week's
+`scheduler-optimizers` supplies `optimization.branchandbound.BranchAndBoundOptimizer`. The selected week's
 Monday is explicit, and the optimizer implements the shared `Optimizer` interface:
 
 ```java
@@ -324,15 +324,11 @@ Each run keeps its own state, preserving the input schedule and problem.
 
 The search visits requests in problem order and domain options in their generated
 order. It skips options overlapping an assigned appointment for the same doctor,
-room or patient. Every request keeps its full valid domain; the starting schedule
-provides an incumbent, without fixing any appointment. This optimizer requires
-`request.lockedRequestIds()` to be empty (`Set.of()`); nonempty lock sets are
-rejected. Other shared APIs retain their lock support. A feasible starting schedule
-must belong to the selected week's grid and valid domains.
-
-Rejecting locks does not satisfy the common optimizer contract. The current
-`BranchAndBoundContractTest` overrides the inherited lock-preservation check to
-assert rejection; passing that suite does not establish lock compliance.
+room or patient. For each locked request, the only permitted assignment is its
+initial doctor, room, start and end. Unlocked requests can use any valid option
+compatible with those reservations. A completed search reports infeasibility
+if a lock has no valid slot at its fixed time or two locks conflict. A feasible
+starting schedule must belong to the selected week's grid and valid domains.
 
 For `DefaultFitnessEvaluator`, a branch's lower bound is
 `waitWeight * waitingCostOfAssignedAppointments`. The evaluator exposes this as
@@ -353,6 +349,39 @@ otherwise. An interrupted or limited search reports `FEASIBLE` or
 `NO_FEASIBLE_SOLUTION_FOUND`, without a proof claim. As required by the shared
 contract, the complete initial schedule remains the fallback when no feasible
 solution is found; its nonzero hard score must not be presented as a valid booking.
+
+### 6.9 Tabu search
+
+`optimization.tabu.TabuSearchOptimizer` uses the shared neighborhood, moves,
+fitness ordering and run tracker. For example:
+
+```java
+var config = new TabuSearchConfig(15, true, true, 20);
+var optimizer = new TabuSearchOptimizer(monday, config);
+OptimizationResult result = optimizer.optimize(request, listener);
+```
+
+Each iteration scans the current timetable's neighbors and takes the best
+admissible move, including a worsening move. Ties retain neighborhood order.
+The inverse of an accepted move is forbidden for the next `tenure` scans.
+Aspiration allows a forbidden move only if it strictly improves the global
+best. With diversification enabled, after `diversificationAfter` scans without
+a new best or diversification, memory is cleared and a seeded uniform draw
+selects an admissible neighbor. Every evaluated improvement is retained in the
+global best even when diversification selects another current timetable.
+
+A scan containing only forbidden moves advances the iteration count so the
+memory can expire. An empty neighborhood completes the run. Time, iteration,
+stagnation, pause, cancel and interruption checks also run inside scans.
+Locks remain unchanged through the shared neighborhood and move application.
+Results use `FEASIBLE` or `NO_FEASIBLE_SOLUTION_FOUND`.
+
+`TabuSearchOptimizer.registration()` supplies a tested registration for
+`tabu.v1` for the catalog owner to integrate. It accepts the engine object
+`{"tenure":15,"aspiration":true,"diversification":true,"diversificationAfter":20}`;
+`{}` uses these defaults. Unknown/duplicate keys, wrong types and nonpositive
+integer settings are rejected. The existing UI's common settings envelope
+must be handled by the application adapter.
 
 ## 7. Cross-component integration requirements
 
@@ -586,8 +615,7 @@ each run and retain no run-specific mutable state. Config parsers must reject un
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
 `implemented()` registers only `greedy.v1` and `bb.v1`, both with typed `NoConfig`.
-They accept only an empty JSON object (with JSON whitespace inside). Registering B&B
-does not certify its known lock behavior. Reserved IDs for future real registrations
+They accept only an empty JSON object (with JSON whitespace inside). Reserved IDs for future real registrations
 remain `hc.v1`, `sa.v1`, `ga.v1`, `tabu.v1`, `memetic.v1`; they are currently rejected.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 

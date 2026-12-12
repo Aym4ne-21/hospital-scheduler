@@ -1,5 +1,7 @@
 package com.hospitalscheduler.optimization;
 
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+
 import com.hospitalscheduler.optimization.greedy.*;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import java.time.LocalDate;
