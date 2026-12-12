@@ -33,8 +33,16 @@ public final class GreedyScheduleConstructor {
     /** Locks need not form a complete schedule. They are retained as the original objects. */
     public Schedule construct(OptimizationProblem problem, FitnessEvaluator evaluator,
                               List<Appointment> lockedAppointments) {
-        validateProblem(problem);
         Objects.requireNonNull(evaluator, "Evaluator is required");
+        List<Appointment> snapshot = List.copyOf(lockedAppointments);
+        Schedule seed = createSeed(problem, snapshot);
+        Set<Long> locks = snapshot.stream().map(a -> a.getRequest().getId()).collect(java.util.stream.Collectors.toSet());
+        return construct(problem, evaluator, seed, locks, new Callbacks() { });
+    }
+
+    /** Complete structural scaffold; performs no fitness evaluations or constructive search. */
+    public Schedule createSeed(OptimizationProblem problem, List<Appointment> lockedAppointments) {
+        validateProblem(problem);
         Map<Long, Appointment> locks = new HashMap<>();
         for (Appointment appointment : List.copyOf(lockedAppointments)) {
             validateAppointment(problem, appointment);
@@ -47,7 +55,7 @@ public final class GreedyScheduleConstructor {
             scaffold.add(locks.containsKey(request.getId()) ? locks.get(request.getId())
                     : preferredFallback(problem, request));
         }
-        return construct(problem, evaluator, new Schedule(scaffold), locks.keySet(), new Callbacks() { });
+        return new Schedule(scaffold);
     }
 
     void validateSeed(OptimizationProblem problem, Schedule seed) {

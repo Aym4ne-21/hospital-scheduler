@@ -445,3 +445,311 @@ For `N` requests, `D` doctors, `R` rooms and `T <= 672` grid starts, candidate s
 The implementation uses the existing local civil-time model. It adds no time zone, room-type or room-availability attributes and makes no DST-aware elapsed-duration guarantee. Shared horizon/grid validation and time-zone conversion remain integration requirements. The existing evaluator's overlapping-unavailability soft-cost behavior and scalar-energy bound require separate review; Greedy does not change either formula or use scalar energy. Its fitness configuration must remain fixed during execution. Persistence-backed service orchestration, UI threading and native packaging are separate integrations.
 
 Test-support depends on core. Optimizers depends on test-support only in test scope; JUnit is not an optimizer production dependency. The baseline fake contract and inherited Greedy contract are executed as concrete JUnit test classes, without a core-to-test-support dependency or duplicated contract.
+
+## 11. Shared optimization extension contracts
+
+These additive APIs retain `Optimizer`, `OptimizationRequest`, `OptimizationParameters`,
+`OptimizationResult`, `FitnessEvaluator` and the four existing `MoveDescriptor` records.
+They do not implement additional algorithms, repository corrections or UI execution.
+
+### 11.1 Structural initialization
+
+`GreedyScheduleConstructor`, constructed with the selected Monday, also exposes:
+
+```java
+public Schedule createSeed(OptimizationProblem problem, List<Appointment> lockedAppointments);
+```
+
+This extracts the same deterministic scaffold used by `construct`. It preserves
+locked objects, validates references, exact durations and the weekly grid, and
+creates exactly one appointment per request without calling any evaluator. Empty
+problems are accepted. Medical conflicts can remain; a scaffold is not a feasibility
+claim. Both existing `construct` overloads preserve their behavior.
+
+Shared initialization can precede creation of `RunControl` only under an explicit
+common comparison policy, with its duration reported separately. Engine-specific
+initialization, random population construction, calibration, repair and local
+improvement consume the engine's active budget. The baseline is scored and counted
+once by the optimizer, including at zero iteration budget. Creating a structural
+seed must not invoke a hidden, separately budgeted optimizer.
+
+### 11.2 Neighborhood
+
+`com.hospitalscheduler.optimization.Neighborhood` is a core utility:
+
+```java
+public Neighborhood(LocalDate monday);
+public Iterator<MoveDescriptor> enumerate(OptimizationProblem problem, Schedule schedule,
+        Set<Long> lockedRequestIds, BooleanSupplier checkpoint);
+public Optional<MoveDescriptor> sample(OptimizationProblem problem, Schedule schedule,
+        Set<Long> lockedRequestIds, RandomGenerator random, int maxAttempts,
+        BooleanSupplier checkpoint);
+```
+
+Inputs must be structurally complete, use known resource IDs and exact request
+durations, and fit the week's 15-minute grid. Unknown locks are errors. Inputs are
+not modified. Enumeration snapshots and sorts requests/resources by ID, then lazily
+visits, for each unlocked request: start moves in ascending time, swaps with larger
+unlocked IDs, doctor changes, room changes. It omits no-ops and swaps whose preserved
+durations cross the week boundary. Apply yielded moves with the existing
+`move.applyTo(schedule, problem, locks)`; no second move representation is used.
+Medical constraints are deliberately left to the common evaluator, so infeasible
+candidates remain searchable. `AssignmentDomains` remains the exact-search helper;
+this neighborhood does not construct a doctor-room-time cross product.
+
+The callback is checked during traversal. Cancellation makes that iterator terminal.
+Repeated `hasNext()` does not consume another move; one prefetched move may remain
+available, so consumers must also checkpoint before evaluation. Do not interpret
+cancellation as neighborhood exhaustion or proof of a local optimum. Validation and
+sorting are finite initialization work, rather than preemptible operations.
+
+Sampling chooses an unlocked request and one of four move types, then a time,
+partner or resource. Each attempt is bounded and checkpointed. Invalid/no-op proposals
+consume an attempt. The distribution is not uniform over the full neighborhood;
+determinism requires the same inputs, independent seeded RNG and attempt quota.
+An empty result means no candidate was obtained within the attempts or cancellation,
+not proof that none exists. Negative attempts are rejected; zero attempts returns empty.
+
+### 11.3 Local improvement and shared evaluation accounting
+
+The following types are in `scheduler-optimizers`, with no app dependency:
+
+```java
+// com.hospitalscheduler.optimization.common
+public record EvaluatedSchedule(Schedule schedule, FitnessBreakdown fitness) {}
+
+// com.hospitalscheduler.optimization.genetic
+@FunctionalInterface
+public interface LocalImprover {
+    EvaluatedSchedule improve(EvaluatedSchedule initial, LocalSearchContext context);
+}
+public interface LocalSearchContext {
+    OptimizationProblem problem();
+    Set<Long> lockedRequestIds();
+    Neighborhood neighborhood();
+    RandomGenerator random();
+    boolean checkpoint();
+    Optional<EvaluatedSchedule> evaluate(Schedule candidate);
+    long evaluationCount();
+    Optional<StoppingPolicy.StopReason> stopReason();
+    static LocalSearchContext bounded(OptimizationRequest request, Neighborhood neighborhood,
+            RandomGenerator random, OptimizationRunTracker tracker, long maxEvaluations);
+}
+```
+
+`bounded` returns a worker-confined adapter. The parent must supply its own request,
+RNG and tracker, after that tracker has recorded the baseline. The local quota counts
+successfully scored local candidates only, not the baseline. Every such evaluation
+is recorded once in that same global tracker. Completeness, weekly structure and
+all locked assignment fields are validated before scoring. No direct evaluator,
+iteration-completion or tracker-finish operation is exposed to the improver.
+
+Checkpoints enforce the parent's time/iteration/stagnation limits, interruption
+and cooperative pause/cancel controls. Reached policy limits precede interruption;
+the interruption flag is preserved. A zero/exhausted local quota returns false or
+empty without claiming a global stopping reason. `stopReason` reports an observed
+global stop only. An empty evaluation result means no score was computed.
+
+An evaluator call cannot be preempted. Its successfully returned score is retained
+even if the call crossed a deadline or triggered cancellation; the next checkpoint
+observes the stop. Exceptions propagate and fail the run; they must not be converted
+into a fabricated successful result or silently retried. Completing local search
+does not complete a parent generation. Parent completion/finish publishes the
+retained best, including a partially evaluated generation.
+
+The future GA selects which already-scored children receive improvement and provides
+one capped context per selected child. The improver returns the initial child or a
+candidate evaluated through that context, never a worse child or unrelated cached
+fitness. The parent must verify the returned pair before accepting it. HC and memetic
+implementations reuse this seam without starting another optimizer, tracker, clock
+or RNG. Standalone HC uses the same neighborhood and its own normal run context.
+
+### 11.4 Typed registration and configuration
+
+`com.hospitalscheduler.optimization.OptimizerRegistry` lives in optimizers so UI,
+services and experiments can share it:
+
+```java
+public record Registration<C>(ScheduleSnapshot.Algorithm algorithm,
+        Function<String, C> parseConfig, BiFunction<LocalDate, C, Optimizer> factory) {}
+public OptimizerRegistry(Collection<Registration<?>> registrations);
+public List<ScheduleSnapshot.Algorithm> algorithms();
+public ScheduleSnapshot.Algorithm algorithm(String algorithmId);
+public Optimizer create(String algorithmId, LocalDate monday, String engineConfigJson);
+public static OptimizerRegistry implemented();
+```
+
+`Registration` is nested in the registry. The immutable catalog rejects duplicate
+and unknown IDs and returns metadata in ID order. Parsers produce validated typed
+configs before factories are invoked. Factories must return a fresh engine for
+each run and retain no run-specific mutable state. Config parsers must reject unknown
+keys, invalid ranges and unsupported variants rather than silently ignoring options.
+
+`implemented()` registers only `greedy.v1` and `bb.v1`, both with typed `NoConfig`.
+They accept only an empty JSON object (with JSON whitespace inside). Registering B&B
+does not certify its known lock behavior. Reserved IDs for future real registrations
+remain `hc.v1`, `sa.v1`, `ga.v1`, `tabu.v1`, `memetic.v1`; they are currently rejected.
+There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
+
+The registry receives only the `engine` object, not common settings. UI and experiment
+adapters use the same versioned persistence envelope, for example:
+
+```json
+{
+  "schemaVersion": 1,
+  "algorithmId": "greedy.v1",
+  "seed": 42,
+  "maxIterations": 100,
+  "maxActiveTimeNanos": 30000000000,
+  "maxStagnantIterations": null,
+  "weights": {"waiting": 1.0, "idle": 1.0, "load": 1.0},
+  "initialization": "structural-seed.v1",
+  "engine": {}
+}
+```
+
+Null time/stagnation fields mean no corresponding limit. Weights are finite,
+nonnegative and frozen per run. Algorithm IDs/enum values are stable codes, not
+translated labels. Serialize validated effective defaults, not raw UI text. The
+complete envelope goes to `RunMetadata.parametersJson`; only the engine subobject
+goes to the registry. Seed and stopping policy must match the typed request fields.
+The later boundary adapter must validate/encode this envelope once using one shared
+codec, and reject unknown schema versions and inconsistent duplicated fields. This
+branch defines that wire format but does not add a general JSON codec or change
+the existing UI's legacy configuration producer. Future algorithm registrations
+supply their typed parsers and tests, without independent parsing implementations
+of the common envelope. Dataset/configuration hashing must use canonical encoding
+of all comparison inputs, including initialization policy; the codec/hash adapter
+is still a downstream dependency, not an implemented guarantee.
+
+### 11.5 Application execution contracts
+
+These public types reside in `com.hospitalscheduler.service`. They are contracts,
+not a repository-backed service or production executor implementation:
+
+```java
+public interface OptimizationService {
+    record PreparedSchedule(HospitalWeek week, OptimizationProblem problem,
+            Schedule initialSchedule, Set<Long> lockedRequestIds) {}
+    record RunSettings(ScheduleSnapshot.RunMetadata metadata, String engineConfigJson,
+            OptimizationParameters parameters, StoppingPolicy stoppingPolicy,
+            FitnessEvaluator evaluator) {}
+    record CompletedRun(PreparedSchedule prepared, ScheduleSnapshot.RunMetadata metadata,
+            OptimizationResult result) {}
+    record ExecutionPlan(PreparedSchedule prepared, RunSettings settings, Optimizer optimizer) {
+        public OptimizationRequest request(RunControl control);
+        public CompletedRun completed(OptimizationResult result);
+    }
+    PreparedSchedule prepare(String hospitalCode, LocalDate monday,
+            Optional<String> initialScheduleCode, Set<Long> additionalLockedRequestIds);
+    ExecutionPlan plan(PreparedSchedule prepared, RunSettings settings);
+    ScheduleSnapshot.StoredResult save(CompletedRun run);
+    Optional<ScheduleSnapshot.StoredResult> load(String scheduleCode, OptimizationProblem problem);
+    default CompletedRun execute(PreparedSchedule prepared, RunSettings settings,
+            RunControl control, ProgressListener listener);
+}
+public record RunEvent(UUID runId, OptimizationProgress progress) {}
+public interface RunHandle {
+    UUID id();
+    CompletionStage<OptimizationResult> result();
+    void pause();
+    void resume();
+    void cancel();
+}
+public interface RunManager extends AutoCloseable {
+    RunHandle submit(Optimizer optimizer, Function<RunControl, OptimizationRequest> requestFactory,
+            Consumer<RunEvent> listener);
+    void close();
+}
+```
+
+Record constructors enforce null handling, defensive lock copies, structural
+completeness/grid, hospital/week metadata consistency and seed/iteration-limit
+consistency. `CompletedRun` also rejects changed locks without scoring again. It
+preserves the exact result object and all nine result fields/diagnostics.
+`RunSettings` does not parse the full persisted envelope; its future adapter is
+responsible for matching configuration, evaluator weights and algorithm metadata.
+
+The concrete service will receive existing `HospitalRepository`, `ScheduleRepository`,
+`CoreModelMapper::toProblem` and registry through constructor injection. It loads and
+maps one immutable week snapshot, preserving persisted canonical IDs. The editor's
+`HospitalDataService` must save/reload entities before preparing a DB-backed run,
+not after optimization. Loading a candidate retains stored locks plus explicitly
+added locks; unlocking requires an explicit action. Legacy results without execution
+metadata must remain identified as legacy rather than receive invented zero counters.
+
+`plan` binds one fresh optimizer to prepared inputs and validated settings, and does
+not start its timer. The manager composes without creating alternative request types:
+
+```java
+OptimizationService.ExecutionPlan plan = service.plan(prepared, settings);
+RunHandle handle = manager.submit(plan.optimizer(), plan::request, display::accept);
+CompletionStage<OptimizationService.CompletedRun> completed =
+        handle.result().thenApply(plan::completed);
+// Saving is a separate explicit user action after a completed run is selected.
+```
+
+The default synchronous `execute` performs only this delegation. Repository loading,
+saving and executor behavior remain unimplemented. Save uses the existing
+`ScheduleRepository.saveResult` and returns its stored identity. A successful save
+followed by read-back failure must report that identity; do not retry an insertion
+blindly. Neither execution nor candidate saving confirms operational bookings.
+
+A future manager implementation uses bounded worker and queue capacities and
+rejects saturation explicitly. It creates `RunControl` on worker entry, so queue
+waiting is excluded. Each run has independent inputs, RNG, controls and result.
+Queued pause/cancel intentions must be applied safely; cancelling before execution
+must not fabricate a completed optimizer result. Cancellation/interruption during
+execution returns the optimizer's partial result where available. Other failures
+complete the stage exceptionally. Expose a read-only completion stage. The manager
+ID in `RunEvent` is the UI correlation key; preserve optimizer-generated details.
+Pause request is not acknowledgement of a checkpoint wait. Closing cancels queued
+and active work and awaits shutdown for a bounded period.
+
+No service or manager dispatches JavaFX calls. UI listeners must marshal updates to
+the FX thread, discard stale run events, and throttle display only; retain the full
+result history. Listener errors must be surfaced, not silently discarded. Parallel
+UI races are distinct from sequential fair comparison experiments.
+
+### 11.6 Rescheduling and persistence extension boundaries
+
+The following signatures are reserved for the later rescheduling implementation,
+not provided as placeholder classes in this branch:
+
+```java
+// ReschedulingService, app service package
+public ReschedulingService(LocalDate monday);
+public Schedule prepareInitialSchedule(OptimizationProblem updatedProblem,
+        Schedule previousSchedule, Set<Long> lockedRequestIds);
+public long countChangedAssignments(Schedule previousSchedule, Schedule candidate);
+
+// StabilityFitnessEvaluator, core optimization package
+public StabilityFitnessEvaluator(FitnessEvaluator delegate,
+        Schedule previousSchedule, double maximumBaseSoftCost);
+public FitnessBreakdown evaluate(OptimizationProblem problem, Schedule schedule);
+```
+
+Rescheduling remaps old request/doctor/room IDs to updated canonical objects before
+building a complete candidate. It retains surviving appointment doctor/room/start
+triplets, adds new requests exactly once using shared seed rules and reevaluates
+under the updated problem. A newly incompatible lock must produce an explicit
+error identifying the affected requests, not an automatic unlock. Duration changes
+must not silently alter locked endpoints. Removal of old requests needs an explicit
+policy before that scenario is supported.
+
+Change counting covers old requests whose doctor, room or start changed; a new
+urgency is not a displacement. The delegated evaluator's hard diagnostics remain
+unchanged. Stability priority is `(hard violations, changed old assignments, base
+soft cost)`. The fitness owner must prove a bounded, finite, precision-safe encoding
+and scalar energy over all accepted candidates before this priority is claimed.
+An arbitrary multiplier is insufficient. Exact search must use the existing zero
+bound for a wrapper unless an admissible specialized bound is established.
+
+`ScheduleRepository` has no public confirmation operation today. Candidate saving
+must not be repurposed as confirmation. The later business service must recompute
+validation and require H=0; the persistence owner must supply transactional,
+version-checked replacement with global doctor/room exclusions and rollback. Freeze
+that additive repository seam with its owner rather than call concrete JDBC methods
+from UI or invent another repository. Experiment ports and migrations remain in
+the persistence owner's scope; experiments reuse the registry, common requests,
+results and injected ports without depending on application service classes.
