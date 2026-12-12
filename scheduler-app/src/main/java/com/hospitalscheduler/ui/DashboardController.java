@@ -1,5 +1,7 @@
 package com.hospitalscheduler.ui;
 
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.optimization.*;
 import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;

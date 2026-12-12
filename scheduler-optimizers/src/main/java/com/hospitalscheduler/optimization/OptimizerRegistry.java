@@ -1,6 +1,9 @@
 package com.hospitalscheduler.optimization;
 
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+
 import com.hospitalscheduler.optimization.greedy.*;
+import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import java.time.LocalDate;
 import java.util.*;
@@ -42,7 +45,8 @@ public final class OptimizerRegistry {
                 new Registration<>(new ScheduleSnapshot.Algorithm("greedy.v1", "Greedy", "1"), OptimizerRegistry::noConfig,
                         (LocalDate monday, NoConfig config) -> new GreedyOptimizer(new GreedyScheduleConstructor(monday))),
                 new Registration<>(new ScheduleSnapshot.Algorithm("bb.v1", "Branch and Bound", "1"), OptimizerRegistry::noConfig,
-                        (LocalDate monday, NoConfig config) -> new BranchAndBoundOptimizer(monday))));
+                        (LocalDate monday, NoConfig config) -> new BranchAndBoundOptimizer(monday)),
+                GeneticOptimizer.registration()));
     }
     public enum NoConfig { INSTANCE }
     private static NoConfig noConfig(String json) {

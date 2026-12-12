@@ -1,4 +1,6 @@
-package com.hospitalscheduler.optimization;
+package com.hospitalscheduler.optimization.branchandbound;
+
+import com.hospitalscheduler.optimization.*;
 
 import com.hospitalscheduler.model.Appointment;
 import com.hospitalscheduler.model.Schedule;
@@ -38,9 +40,6 @@ public final class BranchAndBoundOptimizer implements Optimizer {
         Objects.requireNonNull(request);
         Objects.requireNonNull(initialFitness);
         Objects.requireNonNull(listener);
-        if (!request.lockedRequestIds().isEmpty()) {
-            throw new IllegalArgumentException("Branch-and-bound requires an empty set of locked request IDs");
-        }
         var tracker = OptimizationRunTracker.start(UUID.randomUUID(), request.runControl(),
                 request.initialSchedule(), initialFitness, listener);
         return new Search(request, tracker).run();
@@ -78,17 +77,31 @@ public final class BranchAndBoundOptimizer implements Optimizer {
 
         private void prepareDomains() throws InterruptedException {
             var byRequest = AssignmentDomains.build(request.problem(), monday);
+            List<Appointment> lockedAppointments = new ArrayList<>();
+            boolean feasibleStart = tracker.bestFitness().hardViolations() == 0;
+            for (Appointment initial : request.initialSchedule().getAppointments()) {
+                if (stopped()) return;
+                long id = initial.getRequest().getId();
+                boolean locked = request.lockedRequestIds().contains(id);
+                if (!locked && !feasibleStart) continue;
+
+                var match = byRequest.get(id).stream().filter(a -> sameAssignment(a, initial)).findFirst();
+                if (feasibleStart && match.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Initial assignment for request " + id + " is outside its valid weekly domain");
+                }
+                if (locked) {
+                    // An unavailable locked slot has an empty domain: no feasible completion exists.
+                    byRequest.put(id, match.stream().toList());
+                    match.ifPresent(lockedAppointments::add);
+                }
+            }
             for (var appointmentRequest : request.problem().getRequests()) {
                 if (stopped()) return;
                 long id = appointmentRequest.getId();
                 List<Appointment> options = byRequest.get(id);
-                if (tracker.bestFitness().hardViolations() == 0) {
-                    Appointment initial = request.initialSchedule().getAppointments().stream()
-                            .filter(a -> a.getRequest().getId() == id).findFirst().orElseThrow();
-                    if (options.stream().noneMatch(a -> sameAssignment(a, initial))) {
-                        throw new IllegalArgumentException(
-                                "Initial assignment for request " + id + " is outside its valid weekly domain");
-                    }
+                if (!lockedAppointments.isEmpty() && !request.lockedRequestIds().contains(id)) {
+                    options = options.stream().filter(a -> !conflicts(a, lockedAppointments)).toList();
                 }
                 domains.add(options);
             }

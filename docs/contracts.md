@@ -95,7 +95,7 @@ Map<Long, List<Appointment>> domains = AssignmentDomains.build(problem, monday);
 ExhaustiveSolver.solve(problem, evaluator, monday);
 ```
 
-`AssignmentDomains` belongs to `scheduler-optimizers`; the independent tiny-instance
+`AssignmentDomains` belongs to `scheduler-optimizers`, in `optimization.branchandbound`; the independent tiny-instance
 oracle `ExhaustiveSolver` belongs to `scheduler-test-support`. Both reject null
 week starts and non-Monday dates. Availability windows are clipped to
 `[monday.atStartOfDay(), monday.plusWeeks(1).atStartOfDay())`; each appointment
@@ -307,7 +307,7 @@ All candidates must preserve completeness and the original doctor, room, start a
 
 ### 6.8 Branch-and-bound optimizer
 
-`scheduler-optimizers` supplies `BranchAndBoundOptimizer`. The selected week's
+`scheduler-optimizers` supplies `optimization.branchandbound.BranchAndBoundOptimizer`. The selected week's
 Monday is explicit, and the optimizer implements the shared `Optimizer` interface:
 
 ```java
@@ -324,15 +324,11 @@ Each run keeps its own state, preserving the input schedule and problem.
 
 The search visits requests in problem order and domain options in their generated
 order. It skips options overlapping an assigned appointment for the same doctor,
-room or patient. Every request keeps its full valid domain; the starting schedule
-provides an incumbent, without fixing any appointment. This optimizer requires
-`request.lockedRequestIds()` to be empty (`Set.of()`); nonempty lock sets are
-rejected. Other shared APIs retain their lock support. A feasible starting schedule
-must belong to the selected week's grid and valid domains.
-
-Rejecting locks does not satisfy the common optimizer contract. The current
-`BranchAndBoundContractTest` overrides the inherited lock-preservation check to
-assert rejection; passing that suite does not establish lock compliance.
+room or patient. For each locked request, the only permitted assignment is its
+initial doctor, room, start and end. Unlocked requests can use any valid option
+compatible with those reservations. A completed search reports infeasibility
+if a lock has no valid slot at its fixed time or two locks conflict. A feasible
+starting schedule must belong to the selected week's grid and valid domains.
 
 For `DefaultFitnessEvaluator`, a branch's lower bound is
 `waitWeight * waitingCostOfAssignedAppointments`. The evaluator exposes this as
@@ -353,6 +349,39 @@ otherwise. An interrupted or limited search reports `FEASIBLE` or
 `NO_FEASIBLE_SOLUTION_FOUND`, without a proof claim. As required by the shared
 contract, the complete initial schedule remains the fallback when no feasible
 solution is found; its nonzero hard score must not be presented as a valid booking.
+
+### 6.9 Tabu search
+
+`optimization.tabu.TabuSearchOptimizer` uses the shared neighborhood, moves,
+fitness ordering and run tracker. For example:
+
+```java
+var config = new TabuSearchConfig(15, true, true, 20);
+var optimizer = new TabuSearchOptimizer(monday, config);
+OptimizationResult result = optimizer.optimize(request, listener);
+```
+
+Each iteration scans the current timetable's neighbors and takes the best
+admissible move, including a worsening move. Ties retain neighborhood order.
+The inverse of an accepted move is forbidden for the next `tenure` scans.
+Aspiration allows a forbidden move only if it strictly improves the global
+best. With diversification enabled, after `diversificationAfter` scans without
+a new best or diversification, memory is cleared and a seeded uniform draw
+selects an admissible neighbor. Every evaluated improvement is retained in the
+global best even when diversification selects another current timetable.
+
+A scan containing only forbidden moves advances the iteration count so the
+memory can expire. An empty neighborhood completes the run. Time, iteration,
+stagnation, pause, cancel and interruption checks also run inside scans.
+Locks remain unchanged through the shared neighborhood and move application.
+Results use `FEASIBLE` or `NO_FEASIBLE_SOLUTION_FOUND`.
+
+`TabuSearchOptimizer.registration()` supplies a tested registration for
+`tabu.v1` for the catalog owner to integrate. It accepts the engine object
+`{"tenure":15,"aspiration":true,"diversification":true,"diversificationAfter":20}`;
+`{}` uses these defaults. Unknown/duplicate keys, wrong types and nonpositive
+integer settings are rejected. The existing UI's common settings envelope
+must be handled by the application adapter.
 
 ## 7. Cross-component integration requirements
 
@@ -540,8 +569,13 @@ public interface LocalSearchContext {
 `bounded` returns a worker-confined adapter. The parent must supply its own request,
 RNG and tracker, after that tracker has recorded the baseline. The local quota counts
 successfully scored local candidates only, not the baseline. Every such evaluation
-is recorded once in that same global tracker. Completeness, weekly structure and
-all locked assignment fields are validated before scoring. No direct evaluator,
+is recorded once in that same global tracker. Completeness, canonical scheduling entity data, weekly structure and
+all locked assignment fields are validated before scoring. The shared
+`ScheduleReferenceValidator` contains the operational-data checks extracted from
+Greedy: request/patient identity, specialty, duration, urgency, availability and
+equipment, plus doctor specialty/availability and room equipment. Display labels
+do not affect scheduling identity. Equivalent separately instantiated entities are
+accepted; altered same-ID scheduling data is rejected before tracker updates. No direct evaluator,
 iteration-completion or tracker-finish operation is exposed to the improver.
 
 Checkpoints enforce the parent's time/iteration/stagnation limits, interruption
@@ -557,7 +591,7 @@ into a fabricated successful result or silently retried. Completing local search
 does not complete a parent generation. Parent completion/finish publishes the
 retained best, including a partially evaluated generation.
 
-The future GA selects which already-scored children receive improvement and provides
+GA selects which already-scored children receive improvement and provides
 one capped context per selected child. The improver returns the initial child or a
 candidate evaluated through that context, never a worse child or unrelated cached
 fitness. The parent must verify the returned pair before accepting it. HC and memetic
@@ -585,10 +619,11 @@ configs before factories are invoked. Factories must return a fresh engine for
 each run and retain no run-specific mutable state. Config parsers must reject unknown
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
-`implemented()` registers only `greedy.v1` and `bb.v1`, both with typed `NoConfig`.
-They accept only an empty JSON object (with JSON whitespace inside). Registering B&B
-does not certify its known lock behavior. Reserved IDs for future real registrations
-remain `hc.v1`, `sa.v1`, `ga.v1`, `tabu.v1`, `memetic.v1`; they are currently rejected.
+`implemented()` registers `greedy.v1`, `bb.v1` and `ga.v1`. Greedy and B&B use typed
+`NoConfig` and accept only an empty JSON object (with JSON whitespace inside). GA uses
+`GeneticConfig` (section 13). Reserved IDs `hc.v1`, `sa.v1`, `tabu.v1`, `memetic.v1`
+remain outside the default catalog. Tabu Search supplies its own composable
+`TabuSearchOptimizer.registration()`; its implementation and settings are unchanged.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
 The registry receives only the `engine` object, not common settings. UI and experiment
@@ -613,19 +648,18 @@ nonnegative and frozen per run. Algorithm IDs/enum values are stable codes, not
 translated labels. Serialize validated effective defaults, not raw UI text. The
 complete envelope goes to `RunMetadata.parametersJson`; only the engine subobject
 goes to the registry. Seed and stopping policy must match the typed request fields.
-The later boundary adapter must validate/encode this envelope once using one shared
-codec, and reject unknown schema versions and inconsistent duplicated fields. This
-branch defines that wire format but does not add a general JSON codec or change
-the existing UI's legacy configuration producer. Future algorithm registrations
+`OptimizationConfigurationCodec` validates and encodes this envelope, rejecting
+unknown versions, missing/unknown/duplicate fields, unsupported settings and numeric
+overflow. It does not change the existing UI's legacy configuration producer. Future algorithm registrations
 supply their typed parsers and tests, without independent parsing implementations
 of the common envelope. Dataset/configuration hashing must use canonical encoding
-of all comparison inputs, including initialization policy; the codec/hash adapter
-is still a downstream dependency, not an implemented guarantee.
+of all comparison inputs, including initialization policy. The codec emits canonical
+configuration JSON; dataset hashing and the experiment manifest remain downstream work.
 
 ### 11.5 Application execution contracts
 
-These public types reside in `com.hospitalscheduler.service`. They are contracts,
-not a repository-backed service or production executor implementation:
+These public types reside in `com.hospitalscheduler.service`. Their concrete
+implementations are `DefaultOptimizationService` and `DefaultRunManager` (section 12):
 
 ```java
 public interface OptimizationService {
@@ -667,10 +701,10 @@ Record constructors enforce null handling, defensive lock copies, structural
 completeness/grid, hospital/week metadata consistency and seed/iteration-limit
 consistency. `CompletedRun` also rejects changed locks without scoring again. It
 preserves the exact result object and all nine result fields/diagnostics.
-`RunSettings` does not parse the full persisted envelope; its future adapter is
-responsible for matching configuration, evaluator weights and algorithm metadata.
+`RunSettings` itself does not parse the full persisted envelope. The concrete
+service validates configuration, evaluator weights and algorithm metadata in `plan`.
 
-The concrete service will receive existing `HospitalRepository`, `ScheduleRepository`,
+The concrete service receives existing `HospitalRepository`, `ScheduleRepository`,
 `CoreModelMapper::toProblem` and registry through constructor injection. It loads and
 maps one immutable week snapshot, preserving persisted canonical IDs. The editor's
 `HospitalDataService` must save/reload entities before preparing a DB-backed run,
@@ -689,13 +723,12 @@ CompletionStage<OptimizationService.CompletedRun> completed =
 // Saving is a separate explicit user action after a completed run is selected.
 ```
 
-The default synchronous `execute` performs only this delegation. Repository loading,
-saving and executor behavior remain unimplemented. Save uses the existing
+The default synchronous `execute` performs only this delegation. Save uses the existing
 `ScheduleRepository.saveResult` and returns its stored identity. A successful save
 followed by read-back failure must report that identity; do not retry an insertion
 blindly. Neither execution nor candidate saving confirms operational bookings.
 
-A future manager implementation uses bounded worker and queue capacities and
+The manager implementation uses bounded worker and queue capacities and
 rejects saturation explicitly. It creates `RunControl` on worker entry, so queue
 waiting is excluded. Each run has independent inputs, RNG, controls and result.
 Queued pause/cancel intentions must be applied safely; cancelling before execution
@@ -750,6 +783,250 @@ must not be repurposed as confirmation. The later business service must recomput
 validation and require H=0; the persistence owner must supply transactional,
 version-checked replacement with global doctor/room exclusions and rollback. Freeze
 that additive repository seam with its owner rather than call concrete JDBC methods
-from UI or invent another repository. Experiment ports and migrations remain in
-the persistence owner's scope; experiments reuse the registry, common requests,
-results and injected ports without depending on application service classes.
+from UI or invent another repository. The additive `ExperimentRepository` /
+`ExperimentSnapshot` port and V003 migration
+associate frozen input instances with results already saved through `ScheduleRepository`.
+SQL summaries and history replay use those existing immutable result tables.
+See [the persistence handoff](../scheduler-persistence/docs/experiment-storage.md).
+Experiments reuse the registry, common requests, results and injected ports
+without depending on application service classes.
+
+## 12. Repository-backed execution and managed runs
+
+### 12.1 Configuration codec
+
+`OptimizationConfiguration` and `OptimizationConfigurationCodec` reside in
+`com.hospitalscheduler.optimization.config`, available to both app and experiments.
+The configuration record holds `algorithmId`, `seed`, `maxIterations`,
+`Optional<Duration> maxActiveTime`, `OptionalInt maxStagnantIterations`,
+`Weights(waiting,idle,load)`, `initialization` and canonical `engineConfigJson`. The
+existing seven-argument constructor supplies default engine settings. It exposes `parameters()` and
+`stoppingPolicy()` for the existing request types.
+
+The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
+`engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
+`matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
+all fields shown in section 11.4; null is allowed only for absent stopping limits.
+Supported algorithms are Greedy, B&B and GA. Greedy and B&B require an empty engine
+object; GA accepts the typed options in section 13. Initialization
+is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
+Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
+integer settings and out-of-range numbers are errors. Weights must be finite and
+nonnegative; a nonzero JSON value underflowing to double zero is rejected. Input
+size/depth are bounded. The fixed-envelope parser adds no JSON dependency.
+
+Encoding is deterministic, with fixed field order and normalized numeric values.
+Decode/reencode before hashing configuration. Persistence may reformat JSON (for
+example JSONB); round-trip verification compares configuration values, not raw text.
+The codec's immutable evaluator delegates to the existing shared fitness implementation
+and retains its exact-search lower-bound API. No fitness formula or bound is corrected
+here. Use the service settings factory: arbitrary evaluator instances are rejected
+because their weights cannot be verified through the frozen evaluator interface.
+
+### 12.2 Service composition
+
+```java
+CoreModelMapper mapper = new CoreModelMapper();
+DefaultOptimizationService service = new DefaultOptimizationService(
+        hospitalRepository, scheduleRepository, mapper::toProblem,
+        OptimizerRegistry.implemented());
+
+OptimizationService.PreparedSchedule prepared = service.prepare(
+        hospitalCode, monday, Optional.empty(), lockedIds);
+OptimizationConfiguration config = new OptimizationConfiguration(
+        "greedy.v1", 42L, 100, Optional.of(Duration.ofSeconds(30)), OptionalInt.empty(),
+        new OptimizationConfiguration.Weights(1, 1, 1), "structural-seed.v1");
+OptimizationService.RunSettings settings = service.settings(prepared, candidateCode, config);
+OptimizationService.ExecutionPlan plan = service.plan(prepared, settings);
+
+// Keep one manager for the application's execution lifetime, rather than closing it here.
+DefaultRunManager manager = new DefaultRunManager(2, 8, Duration.ofSeconds(5));
+RunHandle handle = manager.submit(plan.optimizer(), plan::request, progressConsumer);
+CompletionStage<OptimizationService.CompletedRun> completed =
+        handle.result().thenApply(plan::completed);
+```
+
+`prepare` loads one week and invokes the injected mapper once. It rejects unsaved
+or inconsistent IDs and validates original window boundaries before mapper clipping.
+Weeks crossing a zone transition are rejected explicitly until transition-aware
+scheduling is supported. A saved result is remapped onto current canonical problem
+objects while retaining its assignments and stored locks; additional locks are
+unioned. Missing saved codes, incompatible locks or stale references are errors.
+Data editing and entity saving stay in the existing editor service. Preparation
+does not save entities or candidates. Locked-subset feasibility uses the shared
+evaluator; full run scoring begins in the optimizer.
+
+Prepared snapshots belong to the service instance that created them; weak ownership
+entries retain initialization provenance without retaining completed snapshots
+indefinitely. `settings(prepared, code, config)` creates canonical metadata and a
+matching evaluator. `plan` validates those settings and constructs a fresh engine.
+Until B&B supports locks, planning B&B with nonempty locks fails explicitly.
+
+Once the user selects a completed run, invoke `service.save(completedRun)` as an
+explicit action off the FX thread. It saves once, verifies the returned candidate,
+reloads it and checks all nine result fields, diagnostics, locks and metadata.
+The return value is the verified `StoredResult`. Never automatically retry a write
+after `SavedCandidateVerificationException`: its `scheduleCode()` and `storedId()`
+identify the written candidate and its cause explains the verification failure.
+`service.load(code, problem)` returns canonical references and complete execution
+metadata. Unsupported legacy configurations or missing execution metrics are rejected,
+not reconstructed with fabricated zeros. Underlying repository exceptions propagate.
+No path calls confirmation or changes a candidate to CONFIRMED.
+
+The application rejects locked appointments with hard medical violations or collisions
+between locks. It evaluates only the locked subset with `DefaultFitnessEvaluator`, so
+unlocked requests are neither reported missing nor treated as immutable conflicts.
+This policy is stronger than the optimizer seed contract, which can retain infeasible
+locks and report diagnostics. Structural duration, reference and weekly-grid checks
+remain at their existing boundaries.
+
+Preparation currently rejects any hospital week containing a timezone offset
+transition. Endpoint conversion alone cannot establish an elapsed-time policy for the
+shared local civil-time model. Original window endpoints are checked against the
+shared quarter-hour predicate before mapper clipping, including discarded windows.
+
+Canonical schedule reconstruction in the service remains pending a shared extraction
+from `CoreModelMapper`: `load(code, problem)` has no authoritative hospital timezone.
+The service does not guess a zone or change repository contracts to reuse the mapper.
+
+### 12.3 Executor lifecycle
+
+`DefaultRunManager(int workers,int queueCapacity)` uses a five-second shutdown timeout;
+the overload also takes `Duration shutdownTimeout`. Workers must be positive; queue
+capacity and timeout are nonnegative. A zero-capacity queue uses direct handoff.
+Submission after close or while saturated throws `RejectedExecutionException` on
+the submitting thread. A request factory must use the worker-supplied `RunControl`.
+
+Each accepted handle has a distinct manager ID and a read-only completion view.
+Listeners execute on worker threads; listener/factory/optimizer failures complete
+that run exceptionally. Do not block progress listeners or completion callbacks;
+dispatch UI work to the FX thread and retain manager IDs for stale-event filtering.
+Controls are independent. Pause intentions survive queuing; resume clears them.
+Cancelling a queued run removes it without invoking its request factory. Its stage
+fails with a `CancellationException` cause (wrapped by completion-stage operations).
+Cancelling an active run signals its control and retains the optimizer's cooperative
+partial result. Pause requests are not acknowledgement that a worker is already paused.
+
+`close` rejects new work, cancels queued/active runs and waits for at most the configured
+termination interval. It preserves interruption and avoids waiting for itself when
+called from a worker. At timeout it interrupts workers and completes remaining
+stages with cancellation. No unsafe thread termination is used: an uncooperative
+engine can continue until it returns, on a daemon worker, and cannot replace a closed
+handle's result. Close from application shutdown code; it is idempotent.
+
+Real JDBC migration/round-trip and atomic data-version checks still require persistence
+integration tests. The service does not introduce competing SQL, migrations or
+confirmation semantics, nor does it repair existing fitness, B&B or UI defects.
+
+## 13. Genetic Algorithm
+
+`GeneticOptimizer(LocalDate monday, GeneticConfig config)` implements `Optimizer`.
+The one-argument constructor uses defaults. `GeneticOptimizer(monday, config,
+LocalImprover)` supplies the existing local-search extension; standalone GA does not
+install an improver. No Hill Climbing or Memetic Algorithm implementation is included.
+
+### 13.1 Chromosomes and initialization
+
+A chromosome is an existing immutable `Schedule`, with one canonical request ID per
+gene and doctor/room/start assignments; duration determines its end. Operators use
+ascending request-ID order, not the input list order. Every population retains the
+supplied baseline in its first slot. The remaining slots use RANDOM (uniform doctor,
+room and valid weekly grid start), GREEDY (one exact shared Greedy construction,
+then bounded seeded neighborhood variations), or MIXED (alternating Greedy-derived
+and random, beginning with the exact Greedy individual). Each later Greedy-derived
+slot samples at most `samplingAttempts` shared move descriptors and scores a changed
+schedule once. A failed bounded draw or a fully locked schedule can retain a duplicate;
+there is no unbounded uniqueness retry.
+No external feasible witness is injected. Random individuals receive bounded repair.
+Greedy initialization is checkpointed through its existing constructive callbacks;
+placements do not increment parent generations. Every actual scoring call is charged
+once to the shared tracker. Greedy callbacks expose the selected scored state, so
+population initialization retains only that pair rather than every construction
+intermediate. A stop during evaluation still retains the evaluated global best,
+while the selected construction state remains the last completed placement.
+
+### 13.2 Operators and repair
+
+Tournament selection samples with replacement. Roulette selects by descending rank
+weight after lexicographic hard/soft minimization; tied scores share their average
+rank and therefore equal weight, including positive and negative zero soft costs.
+Ordering delegates to `FitnessBreakdown.isBetterThan`. One cumulative roulette
+distribution is prepared per generation; subsequent selections use binary search.
+One-point crossover permits cuts from zero through
+chromosome length; uniform crossover chooses each gene independently. Mutation uses
+`Neighborhood.sample` and `MoveDescriptor.applyTo`, including time moves, swaps,
+doctor changes and room changes. Locks are excluded from mutation and preserved in
+crossover, initialization, repair and local improvement.
+
+Elites are copied unchanged before offspring generation. The tracker retains every
+scored global improvement, independently of elitism. Repair samples at most
+`repairAttempts` alternatives with at most `samplingAttempts` move draws each, accepts
+only lexicographic improvement and stops when hard violations reach zero. It is a
+bounded heuristic, not a feasibility guarantee or exhaustive repair. Failed repair
+retains the best complete individual and its evaluator diagnostics. GA never claims
+certified infeasibility or optimality.
+
+### 13.3 Engine settings
+
+Common seed, limits, weights and baseline provenance stay in the existing envelope.
+`initialization` inside the engine selects population construction; the envelope's
+`initialization` continues to identify the actual structural/saved baseline source.
+Unknown, duplicate, mistyped and out-of-range engine options are rejected. Missing
+options receive defaults; persistence writes all effective options canonically.
+
+| Engine key | Default | Accepted values |
+| --- | --- | --- |
+| populationSize | 30 | 1..10000 |
+| initialization | MIXED | RANDOM, GREEDY, MIXED |
+| selection | TOURNAMENT | TOURNAMENT, ROULETTE |
+| tournamentSize | 3 | 1..10000; sampling with replacement |
+| crossover | UNIFORM | ONE_POINT, UNIFORM |
+| crossoverProbability | 0.8 | finite 0..1 |
+| mutationProbability | 0.2 | finite 0..1 |
+| eliteCount | 2 | 0..populationSize |
+| repairAttempts | 32 | 0..1000000 |
+| samplingAttempts | 16 | 1..1000000 |
+| localImprovementFraction | 0.2 | finite 0..1; requires an installed improver |
+| localEvaluationQuota | 20 | 0..1000000 per selected child |
+
+Changing population size below the default elite count requires an explicit valid
+`eliteCount`. A fully elite population is allowed and advances generations without
+creating offspring. Zero crossover/mutation probabilities disable those operators.
+
+### 13.4 Execution and local improvement
+
+The initial evaluation counts once, including zero-budget and cancelled runs. One
+iteration is a fully completed generation; population construction, repair and local
+search only add fitness evaluations. A stop inside a generation retains scored best
+candidates and publishes the partial evaluation count without completing that
+generation. Pause, cancellation, interruption, time and stagnation use the existing
+`LocalSearchContext`, `RunControl`, `StoppingPolicy` and `OptimizationRunTracker`.
+Fitness evaluation itself is cooperative and cannot be preempted.
+
+After offspring repair, the best `ceil(children * localImprovementFraction)` children
+receive local improvement, in fitness order. Fraction or quota zero disables the
+hook. Each selected child gets one existing bounded context sharing the parent RNG,
+tracker, control and stopping policy. The parent verifies that the returned pair is
+the original child or a pair evaluated through that child's context, and is not worse.
+Unscored, unrelated, worse or lock-changing outputs are rejected. Local evaluations
+update the global best immediately, even when the generation is subsequently stopped.
+With fixed seed, iteration budget and deterministic evaluator/improver, canonical
+schedules, fitness histories and evaluation counts are reproducible; IDs and elapsed
+times are intentionally excluded from that comparison.
+
+```java
+Optimizer optimizer = OptimizerRegistry.implemented().create("ga.v1", monday,
+        "{\"populationSize\":20,\"eliteCount\":2,\"selection\":\"ROULETTE\"}");
+OptimizationResult result = optimizer.optimize(request, progressListener);
+```
+
+The configuration record has an additional constructor accepting engine JSON as its
+last argument. Service settings propagate that canonical object to the registry and
+reject any mismatch with the persisted envelope. Existing callers using the original
+constructor retain default engine settings.
+
+Local-improvement provenance still retains every pair scored through an individual
+child context until that invocation ends. Its memory use is proportional to the local
+quota times schedule size; the default quota is 20, but very large quotas can retain
+substantial memory. Compact provenance or quota redesign is deferred. This does not
+weaken validation or permit accepting an unscored local result.
