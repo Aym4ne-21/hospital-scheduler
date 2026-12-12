@@ -613,19 +613,18 @@ nonnegative and frozen per run. Algorithm IDs/enum values are stable codes, not
 translated labels. Serialize validated effective defaults, not raw UI text. The
 complete envelope goes to `RunMetadata.parametersJson`; only the engine subobject
 goes to the registry. Seed and stopping policy must match the typed request fields.
-The later boundary adapter must validate/encode this envelope once using one shared
-codec, and reject unknown schema versions and inconsistent duplicated fields. This
-branch defines that wire format but does not add a general JSON codec or change
-the existing UI's legacy configuration producer. Future algorithm registrations
+`OptimizationConfigurationCodec` validates and encodes this envelope, rejecting
+unknown versions, missing/unknown/duplicate fields, unsupported settings and numeric
+overflow. It does not change the existing UI's legacy configuration producer. Future algorithm registrations
 supply their typed parsers and tests, without independent parsing implementations
 of the common envelope. Dataset/configuration hashing must use canonical encoding
-of all comparison inputs, including initialization policy; the codec/hash adapter
-is still a downstream dependency, not an implemented guarantee.
+of all comparison inputs, including initialization policy. The codec emits canonical
+configuration JSON; dataset hashing and the experiment manifest remain downstream work.
 
 ### 11.5 Application execution contracts
 
-These public types reside in `com.hospitalscheduler.service`. They are contracts,
-not a repository-backed service or production executor implementation:
+These public types reside in `com.hospitalscheduler.service`. Their concrete
+implementations are `DefaultOptimizationService` and `DefaultRunManager` (section 12):
 
 ```java
 public interface OptimizationService {
@@ -667,10 +666,10 @@ Record constructors enforce null handling, defensive lock copies, structural
 completeness/grid, hospital/week metadata consistency and seed/iteration-limit
 consistency. `CompletedRun` also rejects changed locks without scoring again. It
 preserves the exact result object and all nine result fields/diagnostics.
-`RunSettings` does not parse the full persisted envelope; its future adapter is
-responsible for matching configuration, evaluator weights and algorithm metadata.
+`RunSettings` itself does not parse the full persisted envelope. The concrete
+service validates configuration, evaluator weights and algorithm metadata in `plan`.
 
-The concrete service will receive existing `HospitalRepository`, `ScheduleRepository`,
+The concrete service receives existing `HospitalRepository`, `ScheduleRepository`,
 `CoreModelMapper::toProblem` and registry through constructor injection. It loads and
 maps one immutable week snapshot, preserving persisted canonical IDs. The editor's
 `HospitalDataService` must save/reload entities before preparing a DB-backed run,
@@ -689,13 +688,12 @@ CompletionStage<OptimizationService.CompletedRun> completed =
 // Saving is a separate explicit user action after a completed run is selected.
 ```
 
-The default synchronous `execute` performs only this delegation. Repository loading,
-saving and executor behavior remain unimplemented. Save uses the existing
+The default synchronous `execute` performs only this delegation. Save uses the existing
 `ScheduleRepository.saveResult` and returns its stored identity. A successful save
 followed by read-back failure must report that identity; do not retry an insertion
 blindly. Neither execution nor candidate saving confirms operational bookings.
 
-A future manager implementation uses bounded worker and queue capacities and
+The manager implementation uses bounded worker and queue capacities and
 rejects saturation explicitly. It creates `RunControl` on worker entry, so queue
 waiting is excluded. Each run has independent inputs, RNG, controls and result.
 Queued pause/cancel intentions must be applied safely; cancelling before execution
@@ -753,3 +751,111 @@ that additive repository seam with its owner rather than call concrete JDBC meth
 from UI or invent another repository. Experiment ports and migrations remain in
 the persistence owner's scope; experiments reuse the registry, common requests,
 results and injected ports without depending on application service classes.
+
+## 12. Repository-backed execution and managed runs
+
+### 12.1 Configuration codec
+
+`OptimizationConfiguration` and `OptimizationConfigurationCodec` reside in
+`com.hospitalscheduler.optimization.config`, available to both app and experiments.
+The configuration record holds `algorithmId`, `seed`, `maxIterations`,
+`Optional<Duration> maxActiveTime`, `OptionalInt maxStagnantIterations`,
+`Weights(waiting,idle,load)` and `initialization`. It exposes `parameters()` and
+`stoppingPolicy()` for the existing request types.
+
+The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
+`engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
+`matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
+all fields shown in section 11.4; null is allowed only for absent stopping limits.
+Supported algorithms remain Greedy and B&B, with an empty engine object. Initialization
+is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
+Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
+integer settings and out-of-range numbers are errors. Weights must be finite and
+nonnegative; a nonzero JSON value underflowing to double zero is rejected. Input
+size/depth are bounded. The fixed-envelope parser adds no JSON dependency.
+
+Encoding is deterministic, with fixed field order and normalized numeric values.
+Decode/reencode before hashing configuration. Persistence may reformat JSON (for
+example JSONB); round-trip verification compares configuration values, not raw text.
+The codec's immutable evaluator delegates to the existing shared fitness implementation
+and retains its exact-search lower-bound API. No fitness formula or bound is corrected
+here. Use the service settings factory: arbitrary evaluator instances are rejected
+because their weights cannot be verified through the frozen evaluator interface.
+
+### 12.2 Service composition
+
+```java
+CoreModelMapper mapper = new CoreModelMapper();
+DefaultOptimizationService service = new DefaultOptimizationService(
+        hospitalRepository, scheduleRepository, mapper::toProblem,
+        OptimizerRegistry.implemented());
+
+OptimizationService.PreparedSchedule prepared = service.prepare(
+        hospitalCode, monday, Optional.empty(), lockedIds);
+OptimizationConfiguration config = new OptimizationConfiguration(
+        "greedy.v1", 42L, 100, Optional.of(Duration.ofSeconds(30)), OptionalInt.empty(),
+        new OptimizationConfiguration.Weights(1, 1, 1), "structural-seed.v1");
+OptimizationService.RunSettings settings = service.settings(prepared, candidateCode, config);
+OptimizationService.ExecutionPlan plan = service.plan(prepared, settings);
+
+// Keep one manager for the application's execution lifetime, rather than closing it here.
+DefaultRunManager manager = new DefaultRunManager(2, 8, Duration.ofSeconds(5));
+RunHandle handle = manager.submit(plan.optimizer(), plan::request, progressConsumer);
+CompletionStage<OptimizationService.CompletedRun> completed =
+        handle.result().thenApply(plan::completed);
+```
+
+`prepare` loads one week and invokes the injected mapper once. It rejects unsaved
+or inconsistent IDs and validates original window boundaries before mapper clipping.
+Weeks crossing a zone transition are rejected explicitly until transition-aware
+scheduling is supported. A saved result is remapped onto current canonical problem
+objects while retaining its assignments and stored locks; additional locks are
+unioned. Missing saved codes, incompatible locks or stale references are errors.
+Data editing and entity saving stay in the existing editor service. Preparation
+does not save entities or candidates, and does not evaluate fitness.
+
+Prepared snapshots belong to the service instance that created them; weak ownership
+entries retain initialization provenance without retaining completed snapshots
+indefinitely. `settings(prepared, code, config)` creates canonical metadata and a
+matching evaluator. `plan` validates those settings and constructs a fresh engine.
+Until B&B supports locks, planning B&B with nonempty locks fails explicitly.
+
+Once the user selects a completed run, invoke `service.save(completedRun)` as an
+explicit action off the FX thread. It saves once, verifies the returned candidate,
+reloads it and checks all nine result fields, diagnostics, locks and metadata.
+The return value is the verified `StoredResult`. Never automatically retry a write
+after `SavedCandidateVerificationException`: its `scheduleCode()` and `storedId()`
+identify the written candidate and its cause explains the verification failure.
+`service.load(code, problem)` returns canonical references and complete execution
+metadata. Unsupported legacy configurations or missing execution metrics are rejected,
+not reconstructed with fabricated zeros. Underlying repository exceptions propagate.
+No path calls confirmation or changes a candidate to CONFIRMED.
+
+### 12.3 Executor lifecycle
+
+`DefaultRunManager(int workers,int queueCapacity)` uses a five-second shutdown timeout;
+the overload also takes `Duration shutdownTimeout`. Workers must be positive; queue
+capacity and timeout are nonnegative. A zero-capacity queue uses direct handoff.
+Submission after close or while saturated throws `RejectedExecutionException` on
+the submitting thread. A request factory must use the worker-supplied `RunControl`.
+
+Each accepted handle has a distinct manager ID and a read-only completion view.
+Listeners execute on worker threads; listener/factory/optimizer failures complete
+that run exceptionally. Do not block progress listeners or completion callbacks;
+dispatch UI work to the FX thread and retain manager IDs for stale-event filtering.
+Controls are independent. Pause intentions survive queuing; resume clears them.
+Cancelling a queued run removes it without invoking its request factory. Its stage
+fails with a `CancellationException` cause (wrapped by completion-stage operations).
+Cancelling an active run signals its control and retains the optimizer's cooperative
+partial result. Pause requests are not acknowledgement that a worker is already paused.
+
+`close` rejects new work, cancels queued/active runs and waits for at most the configured
+termination interval. It preserves interruption and avoids waiting for itself when
+called from a worker. At timeout it interrupts workers and completes remaining
+stages with cancellation. No unsafe thread termination is used: an uncooperative
+engine can continue until it returns, on a daemon worker, and cannot replace a closed
+handle's result. Close from application shutdown code; it is idempotent.
+
+Real JDBC migration/round-trip and atomic data-version checks still require persistence
+integration tests. The service does not introduce competing SQL, migrations or
+confirmation semantics, nor does it repair existing fitness, B&B or UI defects.
