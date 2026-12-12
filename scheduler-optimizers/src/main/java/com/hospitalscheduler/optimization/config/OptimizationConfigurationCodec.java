@@ -2,6 +2,7 @@ package com.hospitalscheduler.optimization.config;
 
 import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
 import com.hospitalscheduler.optimization.FitnessEvaluator;
+import com.hospitalscheduler.optimization.genetic.GeneticConfig;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
@@ -17,14 +18,13 @@ public final class OptimizationConfigurationCodec {
         if (integer(root.get("schemaVersion")) != 1) throw new IllegalArgumentException("Unsupported configuration schema");
         Map<String, Object> weights = object(root.get("weights"));
         exactFields(weights, Set.of("waiting", "idle", "load"));
-        if (!object(root.get("engine")).isEmpty()) throw new IllegalArgumentException("Current engines accept no engine settings");
         return new OptimizationConfiguration(string(root.get("algorithmId")), integer(root.get("seed")),
                 intValue(root.get("maxIterations")), root.get("maxActiveTimeNanos") == null ? Optional.empty()
                         : Optional.of(Duration.ofNanos(integer(root.get("maxActiveTimeNanos")))),
                 root.get("maxStagnantIterations") == null ? OptionalInt.empty() : OptionalInt.of(intValue(root.get("maxStagnantIterations"))),
                 new OptimizationConfiguration.Weights(weight(weights.get("waiting")),
                         weight(weights.get("idle")), weight(weights.get("load"))),
-                string(root.get("initialization")));
+                string(root.get("initialization")), flatObject(object(root.get("engine"))));
     }
 
     public String encode(OptimizationConfiguration config) {
@@ -34,11 +34,66 @@ public final class OptimizationConfigurationCodec {
                 + (config.maxActiveTime().isPresent() ? config.maxActiveTime().get().toNanos() : "null")
                 + ",\"maxStagnantIterations\":" + (config.maxStagnantIterations().isPresent() ? config.maxStagnantIterations().getAsInt() : "null")
                 + ",\"weights\":{\"waiting\":" + decimal(config.weights().waiting()) + ",\"idle\":" + decimal(config.weights().idle())
-                + ",\"load\":" + decimal(config.weights().load()) + "},\"initialization\":\"" + config.initialization() + "\",\"engine\":{}}";
+                + ",\"load\":" + decimal(config.weights().load()) + "},\"initialization\":\"" + config.initialization() + "\",\"engine\":" + config.engineConfigJson() + "}";
     }
     public String engineConfig(String json) {
         if (!object(new Parser(json).parse()).isEmpty()) throw new IllegalArgumentException("Current engines accept no engine settings");
         return "{}";
+    }
+    /** Canonical engine object for the selected registered configuration family. */
+    public String engineConfig(String algorithmId, String json) {
+        if (algorithmId.equals("ga.v1")) return geneticJson(geneticConfig(json));
+        if (!Set.of("greedy.v1", "bb.v1").contains(algorithmId)) throw new IllegalArgumentException("Unsupported algorithm: " + algorithmId);
+        return engineConfig(json);
+    }
+    /** Uses the same bounded JSON parser as the persisted envelope. Omitted GA options receive effective defaults. */
+    public static GeneticConfig geneticConfig(String json) {
+        Map<String, Object> values = object(new Parser(json).parse());
+        Set<String> keys = Set.of("populationSize", "initialization", "selection", "tournamentSize", "crossover",
+                "crossoverProbability", "mutationProbability", "eliteCount", "repairAttempts", "samplingAttempts",
+                "localImprovementFraction", "localEvaluationQuota");
+        if (!keys.containsAll(values.keySet())) throw new IllegalArgumentException("Unsupported genetic settings");
+        GeneticConfig d = GeneticConfig.defaults();
+        return new GeneticConfig(optionInt(values, "populationSize", d.populationSize()),
+                GeneticConfig.Initialization.valueOf(optionString(values, "initialization", d.initialization().name())),
+                GeneticConfig.Selection.valueOf(optionString(values, "selection", d.selection().name())),
+                optionInt(values, "tournamentSize", d.tournamentSize()),
+                GeneticConfig.Crossover.valueOf(optionString(values, "crossover", d.crossover().name())),
+                optionDouble(values, "crossoverProbability", d.crossoverProbability()),
+                optionDouble(values, "mutationProbability", d.mutationProbability()),
+                optionInt(values, "eliteCount", d.eliteCount()), optionInt(values, "repairAttempts", d.repairAttempts()),
+                optionInt(values, "samplingAttempts", d.samplingAttempts()),
+                optionDouble(values, "localImprovementFraction", d.localImprovementFraction()),
+                optionInt(values, "localEvaluationQuota", d.localEvaluationQuota()));
+    }
+    private static int optionInt(Map<String, Object> values, String key, int fallback) {
+        return values.containsKey(key) ? intValue(values.get(key)) : fallback;
+    }
+    private static double optionDouble(Map<String, Object> values, String key, double fallback) {
+        return values.containsKey(key) ? weight(values.get(key)) : fallback;
+    }
+    private static String optionString(Map<String, Object> values, String key, String fallback) {
+        return values.containsKey(key) ? string(values.get(key)) : fallback;
+    }
+    private static String geneticJson(GeneticConfig c) {
+        return "{\"populationSize\":" + c.populationSize() + ",\"initialization\":\"" + c.initialization()
+                + "\",\"selection\":\"" + c.selection() + "\",\"tournamentSize\":" + c.tournamentSize()
+                + ",\"crossover\":\"" + c.crossover() + "\",\"crossoverProbability\":" + decimal(c.crossoverProbability())
+                + ",\"mutationProbability\":" + decimal(c.mutationProbability()) + ",\"eliteCount\":" + c.eliteCount()
+                + ",\"repairAttempts\":" + c.repairAttempts() + ",\"samplingAttempts\":" + c.samplingAttempts()
+                + ",\"localImprovementFraction\":" + decimal(c.localImprovementFraction()) + ",\"localEvaluationQuota\":" + c.localEvaluationQuota() + "}";
+    }
+    private static String flatObject(Map<String, Object> values) {
+        StringJoiner fields = new StringJoiner(",", "{", "}");
+        values.forEach((key, value) -> {
+            // Restrict keys and enum strings before rendering; never emit unescaped arbitrary JSON text.
+            if (!key.matches("[A-Za-z]+")) throw new IllegalArgumentException("Invalid engine key");
+            String rendered;
+            if (value instanceof String text && text.matches("[A-Z_]+")) rendered = "\"" + text + "\"";
+            else rendered = number(value).toString();
+            fields.add("\"" + key + "\":" + rendered);
+        });
+        return fields.toString();
     }
     public FitnessEvaluator evaluator(OptimizationConfiguration config) { return new ConfiguredEvaluator(config.weights()); }
     public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator) {

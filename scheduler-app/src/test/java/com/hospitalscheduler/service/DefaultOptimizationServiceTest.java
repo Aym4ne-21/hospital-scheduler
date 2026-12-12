@@ -46,6 +46,22 @@ class DefaultOptimizationServiceTest {
         assertEquals(Set.of(1L, 2L), restored.lockedRequestIds());
         assertEquals(CanonicalScheduleSerializer.serialize(completed.result().bestSchedule()), CanonicalScheduleSerializer.serialize(restored.initialSchedule()));
     }
+    @Test void geneticSettingsExecuteAndPersistWithoutLosingEngineOptions() {
+        var service = service(week());
+        var prepared = service.prepare("hospital", MONDAY, Optional.empty(), Set.of(1L));
+        var ga = new OptimizationConfiguration("ga.v1", 42, 2, Optional.empty(), OptionalInt.empty(),
+                config.weights(), "structural-seed.v1", "{\"populationSize\":4,\"selection\":\"ROULETTE\",\"repairAttempts\":2}");
+        var settings = service.settings(prepared, "genetic", ga);
+        assertEquals(ga.engineConfigJson(), settings.engineConfigJson());
+        var result = service.execute(prepared, settings, new RunControl(), p -> { });
+        assertEquals(2, result.result().completedIterations()); assertEquals(0, schedules.saves);
+        var saved = service.save(result);
+        assertEquals(ga, new OptimizationConfigurationCodec().decode(saved.stored().snapshot().parametersJson()));
+        var loaded = service.load("genetic", prepared.problem()).orElseThrow();
+        assertResult(result.result(), loaded.result()); assertEquals(Set.of(1L), loaded.lockedRequestIds());
+        assertThrows(IllegalArgumentException.class, () -> service.plan(prepared, new OptimizationService.RunSettings(
+                settings.metadata(), "{\"populationSize\":5}", settings.parameters(), settings.stoppingPolicy(), settings.evaluator())));
+    }
     @Test void missingWeekAndSavedScheduleAreExplicitErrors() {
         assertThrows(NoSuchElementException.class, () -> service(null).prepare("hospital", MONDAY, Optional.empty(), Set.of()));
         var service = service(week());

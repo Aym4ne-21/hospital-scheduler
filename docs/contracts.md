@@ -569,8 +569,13 @@ public interface LocalSearchContext {
 `bounded` returns a worker-confined adapter. The parent must supply its own request,
 RNG and tracker, after that tracker has recorded the baseline. The local quota counts
 successfully scored local candidates only, not the baseline. Every such evaluation
-is recorded once in that same global tracker. Completeness, weekly structure and
-all locked assignment fields are validated before scoring. No direct evaluator,
+is recorded once in that same global tracker. Completeness, canonical scheduling entity data, weekly structure and
+all locked assignment fields are validated before scoring. The shared
+`ScheduleReferenceValidator` contains the operational-data checks extracted from
+Greedy: request/patient identity, specialty, duration, urgency, availability and
+equipment, plus doctor specialty/availability and room equipment. Display labels
+do not affect scheduling identity. Equivalent separately instantiated entities are
+accepted; altered same-ID scheduling data is rejected before tracker updates. No direct evaluator,
 iteration-completion or tracker-finish operation is exposed to the improver.
 
 Checkpoints enforce the parent's time/iteration/stagnation limits, interruption
@@ -586,7 +591,7 @@ into a fabricated successful result or silently retried. Completing local search
 does not complete a parent generation. Parent completion/finish publishes the
 retained best, including a partially evaluated generation.
 
-The future GA selects which already-scored children receive improvement and provides
+GA selects which already-scored children receive improvement and provides
 one capped context per selected child. The improver returns the initial child or a
 candidate evaluated through that context, never a worse child or unrelated cached
 fitness. The parent must verify the returned pair before accepting it. HC and memetic
@@ -614,9 +619,11 @@ configs before factories are invoked. Factories must return a fresh engine for
 each run and retain no run-specific mutable state. Config parsers must reject unknown
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
-`implemented()` registers only `greedy.v1` and `bb.v1`, both with typed `NoConfig`.
-They accept only an empty JSON object (with JSON whitespace inside). Reserved IDs for future real registrations
-remain `hc.v1`, `sa.v1`, `ga.v1`, `tabu.v1`, `memetic.v1`; they are currently rejected.
+`implemented()` registers `greedy.v1`, `bb.v1` and `ga.v1`. Greedy and B&B use typed
+`NoConfig` and accept only an empty JSON object (with JSON whitespace inside). GA uses
+`GeneticConfig` (section 13). Reserved IDs `hc.v1`, `sa.v1`, `tabu.v1`, `memetic.v1`
+remain outside the default catalog. Tabu Search supplies its own composable
+`TabuSearchOptimizer.registration()`; its implementation and settings are unchanged.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
 The registry receives only the `engine` object, not common settings. UI and experiment
@@ -788,14 +795,16 @@ results and injected ports without depending on application service classes.
 `com.hospitalscheduler.optimization.config`, available to both app and experiments.
 The configuration record holds `algorithmId`, `seed`, `maxIterations`,
 `Optional<Duration> maxActiveTime`, `OptionalInt maxStagnantIterations`,
-`Weights(waiting,idle,load)` and `initialization`. It exposes `parameters()` and
+`Weights(waiting,idle,load)`, `initialization` and canonical `engineConfigJson`. The
+existing seven-argument constructor supplies default engine settings. It exposes `parameters()` and
 `stoppingPolicy()` for the existing request types.
 
 The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
 `engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
 `matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
 all fields shown in section 11.4; null is allowed only for absent stopping limits.
-Supported algorithms remain Greedy and B&B, with an empty engine object. Initialization
+Supported algorithms are Greedy, B&B and GA. Greedy and B&B require an empty engine
+object; GA accepts the typed options in section 13. Initialization
 is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
 Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
 integer settings and out-of-range numbers are errors. Weights must be finite and
@@ -840,7 +849,8 @@ scheduling is supported. A saved result is remapped onto current canonical probl
 objects while retaining its assignments and stored locks; additional locks are
 unioned. Missing saved codes, incompatible locks or stale references are errors.
 Data editing and entity saving stay in the existing editor service. Preparation
-does not save entities or candidates, and does not evaluate fitness.
+does not save entities or candidates. Locked-subset feasibility uses the shared
+evaluator; full run scoring begins in the optimizer.
 
 Prepared snapshots belong to the service instance that created them; weak ownership
 entries retain initialization provenance without retaining completed snapshots
@@ -903,3 +913,116 @@ handle's result. Close from application shutdown code; it is idempotent.
 Real JDBC migration/round-trip and atomic data-version checks still require persistence
 integration tests. The service does not introduce competing SQL, migrations or
 confirmation semantics, nor does it repair existing fitness, B&B or UI defects.
+
+## 13. Genetic Algorithm
+
+`GeneticOptimizer(LocalDate monday, GeneticConfig config)` implements `Optimizer`.
+The one-argument constructor uses defaults. `GeneticOptimizer(monday, config,
+LocalImprover)` supplies the existing local-search extension; standalone GA does not
+install an improver. No Hill Climbing or Memetic Algorithm implementation is included.
+
+### 13.1 Chromosomes and initialization
+
+A chromosome is an existing immutable `Schedule`, with one canonical request ID per
+gene and doctor/room/start assignments; duration determines its end. Operators use
+ascending request-ID order, not the input list order. Every population retains the
+supplied baseline in its first slot. The remaining slots use RANDOM (uniform doctor,
+room and valid weekly grid start), GREEDY (one exact shared Greedy construction,
+then bounded seeded neighborhood variations), or MIXED (alternating Greedy-derived
+and random, beginning with the exact Greedy individual). Each later Greedy-derived
+slot samples at most `samplingAttempts` shared move descriptors and scores a changed
+schedule once. A failed bounded draw or a fully locked schedule can retain a duplicate;
+there is no unbounded uniqueness retry.
+No external feasible witness is injected. Random individuals receive bounded repair.
+Greedy initialization is checkpointed through its existing constructive callbacks;
+placements do not increment parent generations. Every actual scoring call is charged
+once to the shared tracker. Greedy callbacks expose the selected scored state, so
+population initialization retains only that pair rather than every construction
+intermediate. A stop during evaluation still retains the evaluated global best,
+while the selected construction state remains the last completed placement.
+
+### 13.2 Operators and repair
+
+Tournament selection samples with replacement. Roulette selects by descending rank
+weight after lexicographic hard/soft minimization; tied scores share their average
+rank and therefore equal weight, including positive and negative zero soft costs.
+Ordering delegates to `FitnessBreakdown.isBetterThan`. One cumulative roulette
+distribution is prepared per generation; subsequent selections use binary search.
+One-point crossover permits cuts from zero through
+chromosome length; uniform crossover chooses each gene independently. Mutation uses
+`Neighborhood.sample` and `MoveDescriptor.applyTo`, including time moves, swaps,
+doctor changes and room changes. Locks are excluded from mutation and preserved in
+crossover, initialization, repair and local improvement.
+
+Elites are copied unchanged before offspring generation. The tracker retains every
+scored global improvement, independently of elitism. Repair samples at most
+`repairAttempts` alternatives with at most `samplingAttempts` move draws each, accepts
+only lexicographic improvement and stops when hard violations reach zero. It is a
+bounded heuristic, not a feasibility guarantee or exhaustive repair. Failed repair
+retains the best complete individual and its evaluator diagnostics. GA never claims
+certified infeasibility or optimality.
+
+### 13.3 Engine settings
+
+Common seed, limits, weights and baseline provenance stay in the existing envelope.
+`initialization` inside the engine selects population construction; the envelope's
+`initialization` continues to identify the actual structural/saved baseline source.
+Unknown, duplicate, mistyped and out-of-range engine options are rejected. Missing
+options receive defaults; persistence writes all effective options canonically.
+
+| Engine key | Default | Accepted values |
+| --- | --- | --- |
+| populationSize | 30 | 1..10000 |
+| initialization | MIXED | RANDOM, GREEDY, MIXED |
+| selection | TOURNAMENT | TOURNAMENT, ROULETTE |
+| tournamentSize | 3 | 1..10000; sampling with replacement |
+| crossover | UNIFORM | ONE_POINT, UNIFORM |
+| crossoverProbability | 0.8 | finite 0..1 |
+| mutationProbability | 0.2 | finite 0..1 |
+| eliteCount | 2 | 0..populationSize |
+| repairAttempts | 32 | 0..1000000 |
+| samplingAttempts | 16 | 1..1000000 |
+| localImprovementFraction | 0.2 | finite 0..1; requires an installed improver |
+| localEvaluationQuota | 20 | 0..1000000 per selected child |
+
+Changing population size below the default elite count requires an explicit valid
+`eliteCount`. A fully elite population is allowed and advances generations without
+creating offspring. Zero crossover/mutation probabilities disable those operators.
+
+### 13.4 Execution and local improvement
+
+The initial evaluation counts once, including zero-budget and cancelled runs. One
+iteration is a fully completed generation; population construction, repair and local
+search only add fitness evaluations. A stop inside a generation retains scored best
+candidates and publishes the partial evaluation count without completing that
+generation. Pause, cancellation, interruption, time and stagnation use the existing
+`LocalSearchContext`, `RunControl`, `StoppingPolicy` and `OptimizationRunTracker`.
+Fitness evaluation itself is cooperative and cannot be preempted.
+
+After offspring repair, the best `ceil(children * localImprovementFraction)` children
+receive local improvement, in fitness order. Fraction or quota zero disables the
+hook. Each selected child gets one existing bounded context sharing the parent RNG,
+tracker, control and stopping policy. The parent verifies that the returned pair is
+the original child or a pair evaluated through that child's context, and is not worse.
+Unscored, unrelated, worse or lock-changing outputs are rejected. Local evaluations
+update the global best immediately, even when the generation is subsequently stopped.
+With fixed seed, iteration budget and deterministic evaluator/improver, canonical
+schedules, fitness histories and evaluation counts are reproducible; IDs and elapsed
+times are intentionally excluded from that comparison.
+
+```java
+Optimizer optimizer = OptimizerRegistry.implemented().create("ga.v1", monday,
+        "{\"populationSize\":20,\"eliteCount\":2,\"selection\":\"ROULETTE\"}");
+OptimizationResult result = optimizer.optimize(request, progressListener);
+```
+
+The configuration record has an additional constructor accepting engine JSON as its
+last argument. Service settings propagate that canonical object to the registry and
+reject any mismatch with the persisted envelope. Existing callers using the original
+constructor retain default engine settings.
+
+Local-improvement provenance still retains every pair scored through an individual
+child context until that invocation ends. Its memory use is proportional to the local
+quota times schedule size; the default quota is 20, but very large quotas can retain
+substantial memory. Compact provenance or quota redesign is deferred. This does not
+weaken validation or permit accepting an unscored local result.

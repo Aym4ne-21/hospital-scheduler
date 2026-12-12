@@ -54,7 +54,7 @@ public final class DefaultOptimizationService implements OptimizationService {
         requireOrigin(prepared, config);
         var metadata = new ScheduleSnapshot.RunMetadata(scheduleCode, prepared.week().hospital().code(), prepared.week().startsOn(),
                 registry.algorithm(config.algorithmId()), codec.encode(config), config.seed());
-        return new RunSettings(metadata, "{}", config.parameters(), config.stoppingPolicy(), codec.evaluator(config));
+        return new RunSettings(metadata, config.engineConfigJson(), config.parameters(), config.stoppingPolicy(), codec.evaluator(config));
     }
 
     @Override public ExecutionPlan plan(PreparedSchedule prepared, RunSettings settings) {
@@ -64,7 +64,8 @@ public final class DefaultOptimizationService implements OptimizationService {
         if (!config.parameters().equals(settings.parameters()) || !config.stoppingPolicy().equals(settings.stoppingPolicy())
                 || !codec.matchesEvaluator(config, settings.evaluator()))
             throw new IllegalArgumentException("Typed settings or evaluator differ from persisted configuration; use settings(...) to create them");
-        String engine = codec.engineConfig(settings.engineConfigJson());
+        String engine = codec.engineConfig(config.algorithmId(), settings.engineConfigJson());
+        if (!engine.equals(config.engineConfigJson())) throw new IllegalArgumentException("Engine settings differ from persisted configuration");
         if (config.algorithmId().equals("bb.v1") && !prepared.lockedRequestIds().isEmpty())
             throw new IllegalArgumentException("Current Branch and Bound does not support locked requests");
         return new ExecutionPlan(prepared, settings, registry.create(config.algorithmId(), prepared.week().startsOn(), engine));

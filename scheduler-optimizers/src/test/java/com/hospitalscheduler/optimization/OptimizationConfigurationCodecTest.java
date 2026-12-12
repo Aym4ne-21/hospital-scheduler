@@ -23,7 +23,7 @@ class OptimizationConfigurationCodecTest {
     @Test void rejectsUnknownDuplicateAndUnsupportedFields() {
         String json = codec.encode(configuration());
         for (String invalid : List.of(json.replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
-                json.replace("\"greedy.v1\"", "\"ga.v1\""), json.replace("\"engine\":{}", "\"engine\":{\"unused\":1}"),
+                json.replace("\"greedy.v1\"", "\"memetic.v1\""), json.replace("\"engine\":{}", "\"engine\":{\"unused\":1}"),
                 json.replaceFirst("\\{", "{\"unknown\":1,"), json.replaceFirst("\\{", "{\"seed\":1,"),
                 json.replace("\"maxIterations\":100", "\"maxIterations\":1.5"), json.replace("1.25", "-1"),
                 json.replace("1.25", "1e999"), json.replace("1.25", "1e-999"), json + " trailing", json.replace("123456789", "9223372036854775808"))) {
