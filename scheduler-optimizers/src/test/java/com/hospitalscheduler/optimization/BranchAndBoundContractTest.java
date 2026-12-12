@@ -18,7 +18,7 @@ class BranchAndBoundContractTest extends AbstractOptimizerContractTest {
     @Override
     @Test
     @DisplayName("Rejects locked requests because branch-and-bound searches unrestricted domains")
-    void preservesLockedAppointmentsFromInitialSchedule() {
+    protected void preservesLockedAppointmentsFromInitialSchedule() {
         assertThrows(IllegalArgumentException.class, () -> createOptimizer().optimize(
                 buildRequest(42, 10, Set.of(1L)), progress -> { }));
     }
