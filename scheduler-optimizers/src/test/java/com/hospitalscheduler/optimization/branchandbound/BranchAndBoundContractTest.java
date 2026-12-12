@@ -1,4 +1,6 @@
-package com.hospitalscheduler.optimization;
+package com.hospitalscheduler.optimization.branchandbound;
+
+import com.hospitalscheduler.optimization.*;
 
 import java.time.LocalDate;
 
