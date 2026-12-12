@@ -108,15 +108,40 @@ class BranchAndBoundOptimizerTest {
     }
 
     @Test
-    void rejectsRequestsWithLocks() {
+    void optimizesAroundALaterLockedRequestEvenWhenMovingItWouldImproveTheScore() {
         OptimizationProblem problem = problem(2, 30);
-        Schedule initial = reversedSchedule(problem);
-        OptimizationRequest locked = request(problem, initial, new DefaultFitnessEvaluator(), 1000, Set.of(1L));
-        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(locked, progress -> { }));
-        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(locked,
-                new DefaultFitnessEvaluator().evaluate(problem, initial), progress -> { }));
-        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(request(problem, overlappingSchedule(problem),
-                new DefaultFitnessEvaluator(), 1000, Set.of(1L, 2L)), progress -> { }));
+        Schedule initial = overlappingSchedule(problem);
+        var evaluator = new DefaultFitnessEvaluator();
+        OptimizationResult result = optimizer.optimize(request(problem, initial, evaluator, 1000, Set.of(2L)),
+                evaluator.evaluate(problem, initial), progress -> { });
+
+        assertEquals(OptimizationStatus.OPTIMAL, result.status());
+        assertEquals(0, result.bestFitness().hardViolations());
+        assertEquals(6.0, result.bestFitness().softCost());
+        assertEquals(MONDAY.atTime(9, 30), result.bestSchedule().getAppointments().get(0).getTimeSlot().getStart());
+        assertEquals(MONDAY.atTime(9, 0), result.bestSchedule().getAppointments().get(1).getTimeSlot().getStart());
+    }
+
+    @Test
+    void conflictingLocksLeaveNoFeasibleSchedule() {
+        OptimizationProblem problem = problem(2, 30);
+        Schedule initial = overlappingSchedule(problem);
+        OptimizationResult result = optimizer.optimize(request(problem, initial, new DefaultFitnessEvaluator(),
+                1000, Set.of(1L, 2L)), progress -> { });
+
+        assertEquals(OptimizationStatus.INFEASIBLE, result.status());
+        assertSame(initial, result.bestSchedule());
+    }
+
+    @Test
+    void individuallyUnavailableLockCannotBeMovedToAValidSlot() {
+        OptimizationProblem problem = problem(1, 30);
+        Schedule initial = new Schedule(List.of(assignment(problem, 0, slot(8, 30, 9, 0))));
+        OptimizationResult result = optimizer.optimize(request(problem, initial, new DefaultFitnessEvaluator(),
+                1000, Set.of(1L)), progress -> { });
+
+        assertEquals(OptimizationStatus.INFEASIBLE, result.status());
+        assertSame(initial, result.bestSchedule());
     }
 
     @Test

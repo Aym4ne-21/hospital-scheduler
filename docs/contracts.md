@@ -324,15 +324,11 @@ Each run keeps its own state, preserving the input schedule and problem.
 
 The search visits requests in problem order and domain options in their generated
 order. It skips options overlapping an assigned appointment for the same doctor,
-room or patient. Every request keeps its full valid domain; the starting schedule
-provides an incumbent, without fixing any appointment. This optimizer requires
-`request.lockedRequestIds()` to be empty (`Set.of()`); nonempty lock sets are
-rejected. Other shared APIs retain their lock support. A feasible starting schedule
-must belong to the selected week's grid and valid domains.
-
-Rejecting locks does not satisfy the common optimizer contract. The current
-`BranchAndBoundContractTest` overrides the inherited lock-preservation check to
-assert rejection; passing that suite does not establish lock compliance.
+room or patient. For each locked request, the only permitted assignment is its
+initial doctor, room, start and end. Unlocked requests can use any valid option
+compatible with those reservations. A completed search reports infeasibility
+if a lock has no valid slot at its fixed time or two locks conflict. A feasible
+starting schedule must belong to the selected week's grid and valid domains.
 
 For `DefaultFitnessEvaluator`, a branch's lower bound is
 `waitWeight * waitingCostOfAssignedAppointments`. The evaluator exposes this as
@@ -586,8 +582,7 @@ each run and retain no run-specific mutable state. Config parsers must reject un
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
 `implemented()` registers only `greedy.v1` and `bb.v1`, both with typed `NoConfig`.
-They accept only an empty JSON object (with JSON whitespace inside). Registering B&B
-does not certify its known lock behavior. Reserved IDs for future real registrations
+They accept only an empty JSON object (with JSON whitespace inside). Reserved IDs for future real registrations
 remain `hc.v1`, `sa.v1`, `ga.v1`, `tabu.v1`, `memetic.v1`; they are currently rejected.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
