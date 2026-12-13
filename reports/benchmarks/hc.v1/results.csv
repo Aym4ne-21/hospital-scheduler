@@ -1,0 +1,4 @@
+algorithm,instance,hard_violations,soft_cost,runtime_ms
+hc.v1,exact-reference-6.json,0,22.0,127
+hc.v1,reference-30.json,0,750.0631436314363,1000
+hc.v1,reference-150.json,0,25560.183739837397,1000

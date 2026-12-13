@@ -19,11 +19,12 @@ public final class ScheduleReferenceValidator {
             if (request == null || doctor == null || room == null) throw new IllegalArgumentException("Assignment references unknown problem entity");
             AppointmentRequest supplied = appointment.getRequest();
             if (supplied.getPatient() == null || supplied.getPatient().getId() != request.getPatient().getId()
+                    || !Objects.equals(supplied.getPreferredWindows(), request.getPreferredWindows())
                     || !Objects.equals(supplied.getSpecialty(), request.getSpecialty())
                     || supplied.getDurationMinutes() != request.getDurationMinutes() || supplied.getUrgency() != request.getUrgency()
                     || !sameWindows(supplied.getAvailableSlots(), request.getAvailableSlots())
                     || !supplied.getRequiredEquipment().equals(request.getRequiredEquipment())
-                    || !Objects.equals(doctor.getSpecialty(), appointment.getDoctor().getSpecialty())
+                    || !Objects.equals(doctor.getSpecialties(), appointment.getDoctor().getSpecialties())
                     || !sameWindows(doctor.getWorkingHours(), appointment.getDoctor().getWorkingHours())
                     || !sameWindows(doctor.getUnavailableSlots(), appointment.getDoctor().getUnavailableSlots())
                     || !room.getEquipment().equals(appointment.getRoom().getEquipment())) {

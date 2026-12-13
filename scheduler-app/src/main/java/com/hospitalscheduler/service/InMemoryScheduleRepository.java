@@ -20,7 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
- * Implémentation en mémoire de ScheduleRepository (contrat d'Ilyass / V004).
+ * Implémentation en mémoire de ScheduleRepository (contrat d'Ilyass / V002).
  * Utilise des HashMap, ArrayList, Comparator et boucles for classiques.
  */
 public final class InMemoryScheduleRepository implements ScheduleRepository {
@@ -42,7 +42,7 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
 
     // [NOTE] Sauvegarde en mémoire un résultat d'optimisation complet (planning + fitness + historique + verrous).
     @Override
-    public StoredResult saveResult(RunMetadata metadata, OptimizationResult result, Set<Long> lockedRequestIds) {
+    public synchronized StoredResult saveResult(RunMetadata metadata, OptimizationResult result, Set<Long> lockedRequestIds) {
         Objects.requireNonNull(metadata);
         Objects.requireNonNull(result);
         Set<Long> locks = (lockedRequestIds != null) ? Set.copyOf(lockedRequestIds) : Set.of();
@@ -60,7 +60,7 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
 
     // [NOTE] Recharge un résultat d'optimisation sauvegardé à partir de son code unique.
     @Override
-    public Optional<StoredResult> loadResult(String scheduleCode, OptimizationProblem problem) {
+    public synchronized Optional<StoredResult> loadResult(String scheduleCode, OptimizationProblem problem) {
         Objects.requireNonNull(scheduleCode);
         Objects.requireNonNull(problem);
         Stored stored = byCode.get(scheduleCode);
@@ -100,7 +100,7 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
     }
 
     @Override
-    public Optional<Schedule> loadSchedule(String scheduleCode, OptimizationProblem problem) {
+    public synchronized Optional<Schedule> loadSchedule(String scheduleCode, OptimizationProblem problem) {
         Optional<StoredResult> resOpt = loadResult(scheduleCode, problem);
         if (resOpt.isEmpty()) {
             return Optional.empty();
@@ -110,7 +110,7 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
 
     // [NOTE] Enregistre un snapshot candidat immuable en mémoire et lui attribue un ID unique.
     @Override
-    public Stored saveCandidate(ScheduleSnapshot candidate) {
+    public synchronized Stored saveCandidate(ScheduleSnapshot candidate) {
         Objects.requireNonNull(candidate);
         if (candidate.finalFitness() == null) {
             throw new IllegalArgumentException("Candidate fitness is required");
@@ -146,14 +146,55 @@ public final class InMemoryScheduleRepository implements ScheduleRepository {
     }
 
     @Override
-    public Optional<Stored> load(String scheduleCode) {
+    public synchronized Stored confirmCandidate(String code, long expectedConfirmedVersionId) {
+        Stored candidate = byCode.get(code);
+        if (candidate == null || candidate.snapshot().finalFitness().hardViolations() != 0)
+            throw new IllegalArgumentException("A feasible saved candidate is required");
+        if (candidate.status() != Status.CANDIDATE && candidate.status() != Status.CONFIRMED)
+            throw new IllegalArgumentException("Archived candidates cannot be confirmed");
+        var snapshot = candidate.snapshot();
+        for (int i = 0; i < snapshot.assignments().size(); i++) {
+            var a = snapshot.assignments().get(i);
+            for (int j = i + 1; j < snapshot.assignments().size(); j++) {
+                var b = snapshot.assignments().get(j);
+                if (a.startsAt().isBefore(b.endsAt()) && b.startsAt().isBefore(a.endsAt())
+                        && (a.doctorId() == b.doctorId() || a.roomId() == b.roomId()))
+                    throw new IllegalStateException("Overlapping appointments cannot be confirmed");
+            }
+        }
+        var previous = byCode.values().stream().filter(s -> s.status() == Status.CONFIRMED
+                && s.snapshot().hospitalCode().equals(snapshot.hospitalCode()) && s.snapshot().startsOn().equals(snapshot.startsOn()))
+                .findFirst();
+        if (previous.map(Stored::id).orElse(0L) != expectedConfirmedVersionId)
+            throw new java.util.ConcurrentModificationException("Confirmed timetable changed; reload first");
+        for (Stored stored : byCode.values()) {
+            if (stored.status() != Status.CONFIRMED || previous.map(Stored::id).orElse(0L) == stored.id()) continue;
+            for (var a : snapshot.assignments()) for (var b : stored.snapshot().assignments()) {
+                if (a.startsAt().isBefore(b.endsAt()) && b.startsAt().isBefore(a.endsAt())
+                        && (a.doctorId() == b.doctorId() || a.roomId() == b.roomId()))
+                    throw new IllegalStateException("Reservation conflicts with a confirmed appointment");
+            }
+        }
+        previous.ifPresent(old -> byCode.put(old.snapshot().code(),
+                new Stored(old.id(), old.snapshot(), Status.ARCHIVED, old.createdAt(), old.legacyFitness())));
+        Stored confirmed = new Stored(candidate.id(), snapshot, Status.CONFIRMED, candidate.createdAt(), candidate.legacyFitness());
+        byCode.put(code, confirmed);
+        return confirmed;
+    }
+
+    synchronized Optional<OptimizationResult> execution(String code) {
+        return Optional.ofNullable(resultByCode.get(code));
+    }
+
+    @Override
+    public synchronized Optional<Stored> load(String scheduleCode) {
         Objects.requireNonNull(scheduleCode);
         return Optional.ofNullable(byCode.get(scheduleCode));
     }
 
     // [NOTE] Liste toutes les versions candidates sauvegardées pour un hôpital et une semaine donnés.
     @Override
-    public List<Stored> loadWeek(String hospitalCode, LocalDate startsOn) {
+    public synchronized List<Stored> loadWeek(String hospitalCode, LocalDate startsOn) {
         Objects.requireNonNull(hospitalCode);
         HospitalWeek.requireMonday(startsOn);
 

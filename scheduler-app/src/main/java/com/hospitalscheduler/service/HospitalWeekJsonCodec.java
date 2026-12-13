@@ -39,6 +39,16 @@ public final class HospitalWeekJsonCodec {
     private HospitalWeekJsonCodec() {}
 
     // [NOTE] Convertit une semaine HospitalWeek et ses métadonnées en chaîne JSON versionnée (schemaVersion = 1).
+    public static Map<String, Object> parseObjectJson(String json) {
+        Object value = new JsonParser(json).parseValue();
+        if (!(value instanceof Map<?, ?> map)) throw new IllegalArgumentException("JSON object required");
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        map.forEach((key, entry) -> result.put((String) key, entry));
+        return result;
+    }
+
+    public static String quoteJson(String value) { return q(value); }
+
     public static String toJson(HospitalWeek week, DatasetMetadata metadata) {
         Objects.requireNonNull(week);
         DatasetMetadata meta = metadata != null

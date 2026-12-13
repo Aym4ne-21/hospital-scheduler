@@ -79,25 +79,12 @@ public final class HospitalWeekMapper {
     public static OptimizationProblem toOptimizationProblem(HospitalWeek week) {
         Objects.requireNonNull(week);
         HospitalWeek normalized = ensurePositiveIdsForPreview(week);
-        Map<String, String> multiSpecialties = new HashMap<>();
-        for (HospitalWeek.Doctor d : normalized.doctors()) {
-            if (d.specialtyCodes().size() > 1) {
-                multiSpecialties.put(d.code(), d.specialtyCodes().get(0));
-            }
-        }
-        if (multiSpecialties.isEmpty()) {
-            return CORE_MAPPER.toProblem(normalized);
-        }
-        Map<HospitalWeek.Urgency, Integer> urgencyValues = Map.of(
-                HospitalWeek.Urgency.ROUTINE, 1,
-                HospitalWeek.Urgency.PRIORITY, 2,
-                HospitalWeek.Urgency.URGENT, 3);
-        return new CoreModelMapper(urgencyValues, multiSpecialties).toProblem(normalized);
+        return CORE_MAPPER.toProblem(normalized);
     }
 
     // [NOTE] Donne temporairement des IDs positifs aux entités id=0 non encore enregistrées en base.
-    private static HospitalWeek ensurePositiveIdsForPreview(HospitalWeek week) {
-        boolean needsIds = false;
+    static HospitalWeek ensurePositiveIdsForPreview(HospitalWeek week) {
+        boolean needsIds = week.hospital().id() <= 0;
         for (HospitalWeek.Doctor d : week.doctors()) {
             if (d.id() <= 0) needsIds = true;
         }
@@ -114,7 +101,10 @@ public final class HospitalWeekMapper {
             return week;
         }
 
-        long seq = 1;
+        long seq = java.util.stream.LongStream.concat(
+                java.util.stream.LongStream.concat(week.doctors().stream().mapToLong(HospitalWeek.Doctor::id), week.rooms().stream().mapToLong(HospitalWeek.Room::id)),
+                java.util.stream.LongStream.concat(week.patients().stream().mapToLong(HospitalWeek.Patient::id), week.requests().stream().mapToLong(HospitalWeek.Request::id)))
+                .max().orElse(0) + 1;
         List<HospitalWeek.Doctor> docs = new ArrayList<>();
         for (HospitalWeek.Doctor d : week.doctors()) {
             long id = (d.id() > 0) ? d.id() : seq++;
@@ -138,8 +128,23 @@ public final class HospitalWeekMapper {
                     r.requiredRoomTypeCode(), r.durationMinutes(), r.urgency(), r.requestedAt(),
                     r.status(), r.availability(), r.equipment()));
         }
-        return new HospitalWeek(week.hospital(), week.startsOn(), week.departments(), week.specialties(),
+        HospitalWeek.Hospital hospital = week.hospital().id() > 0 ? week.hospital() : new HospitalWeek.Hospital(
+                seq++, week.hospital().code(), week.hospital().name(), week.hospital().timeZone());
+        return new HospitalWeek(hospital, week.startsOn(), week.departments(), week.specialties(),
                 docs, week.roomTypes(), week.equipment(), rooms, pats, reqs);
+    }
+
+    /** UI/import IDs may belong to another repository; codes are the stable storage identity. */
+    static HospitalWeek withoutStorageIds(HospitalWeek w) {
+        return new HospitalWeek(new HospitalWeek.Hospital(0,w.hospital().code(),w.hospital().name(),w.hospital().timeZone()),w.startsOn(),
+                w.departments().stream().map(d -> new HospitalWeek.Department(0,d.code(),d.name())).toList(),
+                w.specialties().stream().map(d -> new HospitalWeek.Specialty(0,d.code(),d.departmentCode(),d.name())).toList(),
+                w.doctors().stream().map(d -> new HospitalWeek.Doctor(0,d.code(),d.departmentCode(),d.displayName(),d.email(),d.specialtyCodes(),d.availability(),d.absences(),d.breaks())).toList(),
+                w.roomTypes().stream().map(d -> new HospitalWeek.RoomType(0,d.code(),d.name())).toList(),
+                w.equipment().stream().map(d -> new HospitalWeek.Equipment(0,d.code(),d.name())).toList(),
+                w.rooms().stream().map(d -> new HospitalWeek.Room(0,d.code(),d.departmentCode(),d.roomTypeCode(),d.name(),d.equipment())).toList(),
+                w.patients().stream().map(d -> new HospitalWeek.Patient(0,d.code(),d.displayName(),d.email(),d.availability(),d.preferences())).toList(),
+                w.requests().stream().map(d -> new HospitalWeek.Request(0,d.code(),d.patientCode(),d.specialtyCode(),d.requiredRoomTypeCode(),d.durationMinutes(),d.urgency(),d.requestedAt(),d.status(),d.availability(),d.equipment())).toList());
     }
 
     // [NOTE] Convertit un OptimizationResult Core en ScheduleSnapshot prêt à être sauvegardé en DB.

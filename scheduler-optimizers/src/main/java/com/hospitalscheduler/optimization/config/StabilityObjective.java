@@ -9,7 +9,11 @@ import java.util.stream.Collectors;
 
 /** Persisted local-civil-time reference and frozen bound for stability-integer.v1. */
 public record StabilityObjective(long sourceVersionId, String sourceCode, LocalDate monday,
-                                 long softBound, List<Reference> reference) {
+                                 long softBound, List<Reference> reference, String type) {
+    public StabilityObjective(long sourceVersionId, String sourceCode, LocalDate monday, long softBound, List<Reference> reference) {
+        this(sourceVersionId, sourceCode, monday, softBound, reference, "stability-integer.v1");
+    }
+
     public static final long MAX_EXACT = (1L << 53) - 1;
     public record Reference(long requestId, long doctorId, long roomId, LocalDateTime start) {
         public Reference {
@@ -18,6 +22,8 @@ public record StabilityObjective(long sourceVersionId, String sourceCode, LocalD
         }
     }
     public StabilityObjective {
+        if (!Set.of("stability-integer.v1", "stability-normalized.v1").contains(type))
+            throw new IllegalArgumentException("Unsupported stability objective");
         if (sourceVersionId <= 0 || Objects.requireNonNull(sourceCode).isBlank()) throw new IllegalArgumentException("Stored source identity is required");
         com.hospitalscheduler.repository.HospitalWeek.requireMonday(monday);
         if (softBound < 0 || softBound >= MAX_EXACT) throw new IllegalArgumentException("Stability bound exceeds exact integer range");

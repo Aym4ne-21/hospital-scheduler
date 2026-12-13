@@ -159,7 +159,7 @@ class AppIntegrationTest {
     // [NOTE] Preuve J2-YO : tailles 0/6/150, graine répétée, traçabilité métadonnées et séparation FAISABLE vs STRESS.
     @Test
     void j2GeneratorCoversSizesZeroSixAndOneHundredFiftyAndTracksMetadata() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
 
         // Taille 0
         service.generateInstance(0, 1001L, InstanceGenerator.Profile.FAISABLE);
@@ -193,7 +193,7 @@ class AppIntegrationTest {
     // [NOTE] Preuve J2-YO : vérifie que toutes les saisies invalides (durée, fenêtre courte/hors semaine, nom vide) sont rejetées proprement.
     @Test
     void j2RejectsInvalidDurationAndInvalidWindowsWithReadableErrors() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         HospitalWeek week = service.getCurrentWeek();
         HospitalWeek.Window validMon = DemoInstanceFactory.windowOf(
                 week.startsOn(), 0, 9, 0, 11, 0, week.hospital().timeZone());
@@ -237,7 +237,7 @@ class AppIntegrationTest {
     // [NOTE] Preuve J2-YO : création, modification, sauvegarde/rechargement repository, suppression et export/import JSON.
     @Test
     void j2CreateEditSaveReloadDeleteAndJsonExportImportPatientsAndRequests() throws IOException {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         HospitalWeek week = service.getCurrentWeek();
         HospitalWeek.Window monMorning = DemoInstanceFactory.windowOf(
                 week.startsOn(), 0, 8, 0, 12, 0, week.hospital().timeZone());
@@ -275,7 +275,7 @@ class AppIntegrationTest {
         Path tmpJson = Files.createTempFile("hospital-j2-", ".json");
         try {
             service.exportCurrentWeekToJson(tmpJson);
-            HospitalDataService otherService = new HospitalDataService();
+            HospitalDataService otherService = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
             HospitalWeekJsonCodec.VersionedDataset imported = otherService.importWeekFromJson(tmpJson);
             assertEquals(1, imported.schemaVersion());
             assertEquals(7, otherService.getRequests().size());
@@ -292,7 +292,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie J3-YO : exécution du GreedyOptimizer d'Aymane + DefaultFitnessEvaluator + sauvegarde/rechargement candidat.
     @Test
     void j3GreedyOptimizerProducesFeasibleScheduleAndSavesCandidate() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         OptimizationProblem problem = service.getCurrentProblem();
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
         GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
@@ -323,7 +323,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie J3-YO : intégration directe avec le vrai BranchAndBoundOptimizer de scheduler-optimizers.
     @Test
     void j3BranchAndBoundOptimizerIntegratesCleanlyWithDemoWeek() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         OptimizationProblem problem = service.getCurrentProblem();
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(1.0, 1.0, 1.0);
         GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
@@ -370,7 +370,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie Tâche 2 : CRUD complet (création, modification, rechargement, suppression) Départements, Médecins et Salles.
     @Test
     void task2CrudDepartmentsDoctorsAndRoomsWithReloadAndDelete() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         int initialDepts = service.getDepartments().size();
         int initialDocs = service.getDoctors().size();
         int initialRooms = service.getRooms().size();
@@ -424,7 +424,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie Tâche 2 : course parallèle de 2 moteurs via LocalRunManager, réception de RunEvent, Pause/Resume et comparaison.
     @Test
     void task2LocalRunManagerRunsTwoEnginesInParallelWithEventsAndComparison() throws Exception {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         OptimizationProblem problem = service.getCurrentProblem();
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
         GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
@@ -464,7 +464,8 @@ class AppIntegrationTest {
             // Vérifie le score de tracé et le comparateur de meilleur résultat
             double scoreHighViol = LiveRunController.computePlotScore(new FitnessBreakdown(2, 10.0));
             double scoreZeroViol = LiveRunController.computePlotScore(new FitnessBreakdown(0, 500.0));
-            assertTrue(scoreZeroViol < scoreHighViol);
+            assertEquals(10.0, scoreHighViol);
+            assertEquals(500.0, scoreZeroViol); // chart shows soft cost; conflicts are a separate column
 
             OptimizationResult winner = LiveRunController.pickBetterResult(gaResult, saResult);
             assertNotNull(winner);
@@ -474,7 +475,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie Tâche 3 : glisser-déposer un rendez-vous dans un conflit puis le remettre à sa place avec changement de score.
     @Test
     void task3DragIntoConflictAndMoveBackUpdatesScore() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
         GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
         Schedule initial = constructor.construct(service.getCurrentProblem(), evaluator);
@@ -508,7 +509,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie Tâche 3 : verrouillage d'un rendez-vous préservé lors d'une absence médecin et d'une arrivée urgente.
     @Test
     void task3LockPreservedAcrossDoctorAbsenceAndUrgentArrivalRescheduling() {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
         GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
         Schedule initial = constructor.construct(service.getCurrentProblem(), evaluator);
@@ -594,7 +595,7 @@ class AppIntegrationTest {
     // [NOTE] Vérifie l'intégration complète UI/Service avec DefaultOptimizationService, OptimizerRegistry et DefaultRunManager.
     @Test
     void backendIntegrationUsesDefaultOptimizationServiceAndOptimizerRegistryWithDefaultRunManager() throws Exception {
-        HospitalDataService service = new HospitalDataService();
+        HospitalDataService service = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         assertTrue(service.isRegisteredEngine("greedy.v1"));
         assertTrue(service.isRegisteredEngine("bb.v1"));
         assertTrue(service.isRegisteredEngine("ga.v1"));

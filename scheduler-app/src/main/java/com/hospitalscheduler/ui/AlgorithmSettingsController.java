@@ -5,20 +5,12 @@ import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.OptimizationParameters;
 import com.hospitalscheduler.optimization.Optimizer;
 import com.hospitalscheduler.optimization.StoppingPolicy;
-import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
 import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
 import com.hospitalscheduler.optimization.genetic.GeneticConfig;
-import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
-import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
-import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
-import com.hospitalscheduler.optimization.hillClimbing.HillClimbingLocalImprover;
-import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer;
 import com.hospitalscheduler.optimization.simulatedAnnealing.CoolingSchedule;
 import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
 import com.hospitalscheduler.optimization.simulatedAnnealing.LinearCooling;
-import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.optimization.tabu.TabuSearchConfig;
-import com.hospitalscheduler.optimization.tabu.TabuSearchOptimizer;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
@@ -52,7 +44,6 @@ public final class AlgorithmSettingsController {
     private final VBox saParamsBox = new VBox(10);
     private final VBox tabuParamsBox = new VBox(10);
     private final VBox gaParamsBox = new VBox(10);
-    private final VBox memeticParamsBox = new VBox(10);
 
     // Recuit Simulé
     private final TextField saT0Field = new TextField("100.0");
@@ -68,6 +59,8 @@ public final class AlgorithmSettingsController {
     // Algorithme Génétique
     private final Spinner<Integer> gaPopulationSpinner = new Spinner<>(10, 500, 100);
     private final TextField gaMutationRateField = new TextField("0.05");
+    private final TextField gaCrossoverRateField = new TextField("0.8");
+    private final ComboBox<GeneticConfig.Initialization> gaInitializationCombo = new ComboBox<>();
     private final ComboBox<String> gaCrossoverCombo = new ComboBox<>();
     private final ComboBox<String> gaSelectionCombo = new ComboBox<>();
 
@@ -84,6 +77,7 @@ public final class AlgorithmSettingsController {
     // Budget & Reproductibilité
     private final TextField seedField = new TextField("42");
     private final Spinner<Integer> maxIterationsSpinner = new Spinner<>(1, 100000, 1000);
+    private final Spinner<Integer> stagnationSpinner = new Spinner<>(0, 100000, 0);
     private final Spinner<Integer> maxTimeSecondsSpinner = new Spinner<>(1, 300, 30);
 
     // Validation + aperçu JSON
@@ -140,7 +134,7 @@ public final class AlgorithmSettingsController {
             else if (val.contains("Génétique")) showPanel(gaParamsBox);
             else if (val.contains("Tabou")) showPanel(tabuParamsBox);
             else if (val.contains("Branch")) showPanel(bbParamsBox);
-            else if (val.contains("Mémétique")) showPanel(memeticParamsBox);
+            else if (val.contains("Mémétique")) showPanel(gaParamsBox);
             else showPanel(greedyParamsBox);
             updateJsonPreview();
         });
@@ -175,6 +169,9 @@ public final class AlgorithmSettingsController {
         coreGrid.add(maxIterationsSpinner, 1, 1);
         coreGrid.add(new Label("Budget temps (secondes) :"), 0, 2);
         coreGrid.add(maxTimeSecondsSpinner, 1, 2);
+        coreGrid.add(new Label("Sans amélioration (0 = désactivé) :"), 0, 3);
+        coreGrid.add(stagnationSpinner, 1, 3);
+        stagnationSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
         coreParamsBox.getChildren().addAll(coreLbl, coreGrid);
 
         VBox weightsBox = new VBox(12);
@@ -284,13 +281,19 @@ public final class AlgorithmSettingsController {
         gaCrossoverCombo.setValue("ONE_POINT");
         gaSelectionCombo.getItems().addAll("TOURNAMENT", "ROULETTE");
         gaSelectionCombo.setValue("TOURNAMENT");
+        gaInitializationCombo.getItems().setAll(GeneticConfig.Initialization.values());
+        gaInitializationCombo.setValue(GeneticConfig.Initialization.MIXED);
+        gaInitializationCombo.setOnAction(e -> updateJsonPreview());
+        gaCrossoverRateField.textProperty().addListener((o, a, b) -> updateJsonPreview());
         gaPopulationSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
         gaMutationRateField.textProperty().addListener((o, a, b) -> updateJsonPreview());
         gaCrossoverCombo.setOnAction(e -> updateJsonPreview());
         gaSelectionCombo.setOnAction(e -> updateJsonPreview());
         gaParamsBox.getChildren().addAll(gaTitle,
                 new HBox(15, new Label("Population :"), gaPopulationSpinner, new Label("Mutation :"), gaMutationRateField),
-                new HBox(15, new Label("Croisement :"), gaCrossoverCombo, new Label("Sélection :"), gaSelectionCombo));
+                new HBox(15, new Label("Croisement :"), gaCrossoverCombo, new Label("Sélection :"), gaSelectionCombo),
+                new HBox(15, new Label("Taux de croisement :"), gaCrossoverRateField, new Label("Population initiale :"), gaInitializationCombo),
+                new Label("Mémétique : mêmes réglages, avec amélioration locale des meilleurs enfants."));
 
         tabuParamsBox.setStyle(panelStyle);
         Label tabuTitle = new Label("Paramètres de la Recherche Tabou :");
@@ -301,13 +304,7 @@ public final class AlgorithmSettingsController {
         tabuDiversificationCheck.setOnAction(e -> updateJsonPreview());
         tabuParamsBox.getChildren().addAll(tabuTitle, new HBox(15, new Label("Tenure :"), tabuTenureSpinner, tabuAspirationCheck, tabuDiversificationCheck));
 
-        memeticParamsBox.setStyle(panelStyle);
-        Label memTitle = new Label("Algorithme Mémétique : hybridation Algorithme Génétique + recherche locale sur les meilleurs candidats.");
-        memTitle.setWrapText(true);
-        memTitle.setStyle(titleStyle);
-        memeticParamsBox.getChildren().add(memTitle);
-
-        methodParamsStack.getChildren().addAll(greedyParamsBox, bbParamsBox, saParamsBox, hcParamsBox, gaParamsBox, tabuParamsBox, memeticParamsBox);
+        methodParamsStack.getChildren().addAll(greedyParamsBox, bbParamsBox, saParamsBox, hcParamsBox, gaParamsBox, tabuParamsBox);
         showPanel(greedyParamsBox);
     }
 
@@ -334,7 +331,7 @@ public final class AlgorithmSettingsController {
         return new StoppingPolicy(
                 params.maxIterations(),
                 Optional.of(Duration.ofSeconds(Math.max(1, maxSeconds))),
-                OptionalInt.empty());
+                stagnationSpinner.getValue() > 0 ? OptionalInt.of(stagnationSpinner.getValue()) : OptionalInt.empty());
     }
 
     // [NOTE] Retourne les métadonnées (code, nom, version) de la méthode sélectionnée pour la sauvegarde DB.
@@ -404,11 +401,11 @@ public final class AlgorithmSettingsController {
         int elite = Math.min(2, Math.max(1, pop / 10));
         return new GeneticConfig(
                 Math.max(4, pop),
-                GeneticConfig.Initialization.MIXED,
+                gaInitializationCombo.getValue(),
                 sel,
                 Math.min(3, Math.max(1, pop)),
                 cross,
-                0.8,
+                parseDoubleOrDefault(gaCrossoverRateField.getText(), 0.8),
                 mut,
                 elite,
                 32,
@@ -426,7 +423,7 @@ public final class AlgorithmSettingsController {
                 idleGapsWeightSlider.getValue(),
                 balanceWeightSlider.getValue());
         String engineJson = "{}";
-        if ("ga.v1".equals(algorithmId)) {
+        if ("ga.v1".equals(algorithmId) || "memetic.v1".equals(algorithmId)) {
             GeneticConfig gc = buildGeneticConfig();
             engineJson = String.format(
                     Locale.US,
@@ -439,12 +436,28 @@ public final class AlgorithmSettingsController {
                     gc.eliteCount(), gc.repairAttempts(), gc.samplingAttempts(),
                     gc.localImprovementFraction(), gc.localEvaluationQuota());
         }
+        if ("tabu.v1".equals(algorithmId)) {
+            var c = buildTabuConfig();
+            engineJson = String.format(Locale.US, "{\"tenure\":%d,\"aspiration\":%b,\"diversification\":%b,\"diversificationAfter\":%d}",
+                    c.tenure(), c.aspiration(), c.diversification(), c.diversificationAfter());
+        } else if ("hc.v1".equals(algorithmId)) {
+            engineJson = String.format(Locale.US, "{\"strategy\":\"%s\",\"maxRestarts\":%d}",
+                    hcVariantCombo.getValue(), hcRestartsSpinner.getValue());
+        } else if ("sa.v1".equals(algorithmId)) {
+            CoolingSchedule c = buildCoolingSchedule();
+            String rate = c instanceof GeometricCooling g ? "\"alpha\":" + g.alpha()
+                    : "\"step\":" + ((LinearCooling)c).step();
+            engineJson = String.format(Locale.US,
+                    "{\"cooling\":\"%s\",\"initialTemperature\":%s,\"minTemperature\":%s,%s,\"autoCalibrateT0\":%b,\"reheatingEnabled\":%b}",
+                    c.getName(), c.initialTemperature(), c.minTemperature(), rate,
+                    isSaAutoCalibrateEnabled(), isSaReheatingEnabled());
+        }
         return new OptimizationConfiguration(
                 algorithmId,
                 params.seed(),
                 params.maxIterations(),
                 Optional.of(Duration.ofSeconds(Math.max(1, maxSeconds))),
-                OptionalInt.empty(),
+                buildStoppingPolicy().maxStagnantIterations(),
                 weights,
                 "structural-seed.v1",
                 engineJson);
@@ -452,81 +465,29 @@ public final class AlgorithmSettingsController {
 
     // [NOTE] Instancie le moteur d'optimisation correspondant parmi les 7 algorithmes disponibles.
     public Optimizer buildSelectedOptimizer(LocalDate monday) {
-        ScheduleSnapshot.Algorithm algMeta = buildAlgorithmMetadata();
-        String code = algMeta.code();
-        if ("greedy.v1".equals(code)) {
-            return new GreedyOptimizer(new GreedyScheduleConstructor(monday));
-        }
-        if ("bb.v1".equals(code)) {
-            return new BranchAndBoundOptimizer(monday);
-        }
-        if ("sa.v1".equals(code)) {
-            return new SimulatedAnnealingOptimizer(
-                    buildCoolingSchedule(),
-                    isSaAutoCalibrateEnabled(),
-                    isSaReheatingEnabled());
-        }
-        if ("hc.v1".equals(code)) {
-            HillClimbingOptimizer.SelectionStrategy strategy = "FIRST_IMPROVEMENT".equals(hcVariantCombo.getValue())
-                    ? HillClimbingOptimizer.SelectionStrategy.FIRST_IMPROVEMENT
-                    : HillClimbingOptimizer.SelectionStrategy.STEEPEST_DESCENT;
-            int restarts = hcRestartsSpinner.getValue() != null ? hcRestartsSpinner.getValue() : 5;
-            return new HillClimbingOptimizer(monday, strategy, Math.max(0, restarts));
-        }
-        if ("tabu.v1".equals(code)) {
-            return new TabuSearchOptimizer(monday, buildTabuConfig());
-        }
-        if ("ga.v1".equals(code)) {
-            return new GeneticOptimizer(monday, buildGeneticConfig());
-        }
-        if ("memetic.v1".equals(code)) {
-            return new GeneticOptimizer(monday, buildGeneticConfig(), new HillClimbingLocalImprover());
-        }
-        return new GreedyOptimizer(new GreedyScheduleConstructor(monday));
+        return com.hospitalscheduler.optimization.OptimizerRegistry.implemented().create(
+                buildAlgorithmMetadata().code(), monday,
+                buildOptimizationConfiguration(buildAlgorithmMetadata().code()).engineConfigJson());
     }
 
-    // [NOTE] Génère la chaîne JSON de configuration sauvegardée avec le planning candidat.
     public String buildParametersJson() {
-        OptimizationParameters core = buildOptimizationParameters();
-        String method = methodCombo.getValue();
-        StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.US,
-                "{\"maxIterations\":%d,\"maxTimeSeconds\":%d,\"weights\":{\"urgency\":%.1f,\"idleGaps\":%.1f,\"balance\":%.1f}",
-                core.maxIterations(), maxTimeSecondsSpinner.getValue(),
-                urgencyWeightSlider.getValue(), idleGapsWeightSlider.getValue(), balanceWeightSlider.getValue()));
-
-        if (method.contains("Recuit")) {
-            double t0 = parseDoubleOrDefault(saT0Field.getText(), 100.0);
-            double alpha = parseDoubleOrDefault(saAlphaField.getText(), 0.95);
-            sb.append(String.format(Locale.US,
-                    ",\"t0\":%.4f,\"alpha\":%.4f,\"cooling\":\"%s\",\"reheating\":%b",
-                    t0, alpha, saCoolingCombo.getValue(), saReheatingCheck.isSelected()));
-        } else if (method.contains("Hill")) {
-            sb.append(String.format(Locale.US,
-                    ",\"variant\":\"%s\",\"restarts\":%d",
-                    hcVariantCombo.getValue(), hcRestartsSpinner.getValue()));
-        } else if (method.contains("Génétique")) {
-            double mut = parseDoubleOrDefault(gaMutationRateField.getText(), 0.05);
-            sb.append(String.format(Locale.US,
-                    ",\"populationSize\":%d,\"mutationRate\":%.4f,\"crossover\":\"%s\",\"selection\":\"%s\"",
-                    gaPopulationSpinner.getValue(), mut, gaCrossoverCombo.getValue(), gaSelectionCombo.getValue()));
-        } else if (method.contains("Tabou")) {
-            sb.append(String.format(Locale.US,
-                    ",\"tenure\":%d,\"aspiration\":%b,\"diversification\":%b",
-                    tabuTenureSpinner.getValue(), tabuAspirationCheck.isSelected(), tabuDiversificationCheck.isSelected()));
-        }
-        sb.append("}");
-        return sb.toString();
+        return new com.hospitalscheduler.optimization.config.OptimizationConfigurationCodec().encode(
+                buildOptimizationConfiguration(buildAlgorithmMetadata().code()));
     }
 
     private void updateJsonPreview() {
         String err = validateInputs();
         validationErrorLabel.setText(err);
-        jsonPreviewArea.setText(buildParametersJson());
+        try { jsonPreviewArea.setText(buildParametersJson()); }
+        catch (IllegalArgumentException ex) { validationErrorLabel.setText(ex.getMessage()); }
     }
 
     // [NOTE] Vérifie que tous les champs numériques (graine, T0, alpha, mutation) sont dans des bornes valides.
     public String validateInputs() {
+        double crossover = parseDoubleOrDefault(gaCrossoverRateField.getText(), -1);
+        if ((methodCombo.getValue().contains("Génétique") || methodCombo.getValue().contains("Mémétique"))
+                && (!Double.isFinite(crossover) || crossover < 0 || crossover > 1))
+            return "Le taux de croisement doit être compris entre 0 et 1.";
         return validateParameters(
                 seedField.getText(),
                 methodCombo.getValue(),
@@ -553,12 +514,12 @@ public final class AlgorithmSettingsController {
         if (methodLabel != null && methodLabel.contains("Recuit")) {
             double t0 = parseDoubleOrDefault(saT0Text, -1);
             double alpha = parseDoubleOrDefault(saAlphaText, -1);
-            if (t0 <= 0) return "Erreur : T0 doit être strictement positif (> 0).";
-            if (alpha <= 0 || alpha >= 1) return "Erreur : alpha doit être compris strictement entre 0 et 1.";
+            if (!Double.isFinite(t0) || t0 <= 0) return "Erreur : T0 doit être strictement positif (> 0).";
+            if (!Double.isFinite(alpha) || alpha <= 0 || alpha >= 1) return "Erreur : alpha doit être compris strictement entre 0 et 1.";
         }
-        if (methodLabel != null && methodLabel.contains("Génétique")) {
+        if (methodLabel != null && (methodLabel.contains("Génétique") || methodLabel.contains("Mémétique"))) {
             double mut = parseDoubleOrDefault(gaMutationText, -1);
-            if (mut < 0 || mut > 1) return "Erreur : le taux de mutation doit être compris entre 0 et 1.";
+            if (!Double.isFinite(mut) || mut < 0 || mut > 1) return "Erreur : le taux de mutation doit être compris entre 0 et 1.";
         }
         return "";
     }

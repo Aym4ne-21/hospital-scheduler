@@ -50,6 +50,10 @@ public final class OptimizerRegistry {
                 new Registration<>(new ScheduleSnapshot.Algorithm("bb.v1", "Branch and Bound", "1"), OptimizerRegistry::noConfig,
                         (LocalDate monday, NoConfig config) -> new BranchAndBoundOptimizer(monday)),
                 GeneticOptimizer.registration(),
+                new Registration<>(new ScheduleSnapshot.Algorithm("memetic.v1", "Memetic Algorithm", "1"),
+                        OptimizationConfigurationCodec::geneticConfig,
+                        (LocalDate monday, com.hospitalscheduler.optimization.genetic.GeneticConfig config) ->
+                                new GeneticOptimizer(monday, config, new com.hospitalscheduler.optimization.hillClimbing.HillClimbingLocalImprover())),
                 new Registration<>(new ScheduleSnapshot.Algorithm("hc.v1", "Hill Climbing", "1"),
                         OptimizationConfigurationCodec::hillClimbingConfig,
                         (LocalDate monday, OptimizationConfigurationCodec.HillClimbingSettings config) ->
@@ -57,7 +61,7 @@ public final class OptimizerRegistry {
                 TabuSearchOptimizer.registration(),
                 new Registration<>(new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1"),
                         OptimizationConfigurationCodec::annealingConfig,
-                        (LocalDate monday, OptimizationConfigurationCodec.AnnealingSettings config) -> config.create())));
+                        (LocalDate monday, OptimizationConfigurationCodec.AnnealingSettings config) -> config.create().forWeek(monday))));
     }
     public enum NoConfig { INSTANCE }
     private static NoConfig noConfig(String json) {

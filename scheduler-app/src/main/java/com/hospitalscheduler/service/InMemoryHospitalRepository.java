@@ -29,6 +29,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     private long assignId(String prefix, String code, long currentId) {
         String mapKey = prefix + ":" + code;
         if (currentId > 0) {
+            nextId = Math.max(nextId, currentId + 1);
             codeToId.put(mapKey, currentId);
             return currentId;
         }
@@ -43,7 +44,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
 
     // [NOTE] Charge la semaine en mémoire et la convertit directement en OptimizationProblem Core.
     @Override
-    public Optional<OptimizationProblem> loadProblem(String hospitalCode, LocalDate startsOn) {
+    public synchronized Optional<OptimizationProblem> loadProblem(String hospitalCode, LocalDate startsOn) {
         Optional<HospitalWeek> weekOpt = loadWeek(hospitalCode, startsOn);
         if (weekOpt.isEmpty()) {
             return Optional.empty();
@@ -53,7 +54,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
 
     // [NOTE] Retourne la semaine sauvegardée en mémoire pour un hôpital et un lundi donné.
     @Override
-    public Optional<HospitalWeek> loadWeek(String hospitalCode, LocalDate startsOn) {
+    public synchronized Optional<HospitalWeek> loadWeek(String hospitalCode, LocalDate startsOn) {
         Objects.requireNonNull(hospitalCode);
         HospitalWeek.requireMonday(startsOn);
         HospitalWeek found = storage.get(key(hospitalCode, startsOn));
@@ -62,7 +63,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
 
     // [NOTE] Sauvegarde une semaine en mémoire en attribuant des IDs positifs à toutes ses entités.
     @Override
-    public void saveWeek(HospitalWeek week) {
+    public synchronized void saveWeek(HospitalWeek week) {
         Objects.requireNonNull(week);
         Hospital h = week.hospital();
         Hospital savedHospital = new Hospital(assignId("H", h.code(), h.id()), h.code(), h.name(), h.timeZone());
@@ -118,7 +119,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteHospital(String hospitalCode) {
+    public synchronized boolean deleteHospital(String hospitalCode) {
         boolean removed = false;
         Iterator<Map.Entry<String, HospitalWeek>> it = storage.entrySet().iterator();
         while (it.hasNext()) {
@@ -132,7 +133,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteDepartment(String hospitalCode, String departmentCode) {
+    public synchronized boolean deleteDepartment(String hospitalCode, String departmentCode) {
         boolean changed = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -152,7 +153,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteSpecialty(String hospitalCode, String specialtyCode) {
+    public synchronized boolean deleteSpecialty(String hospitalCode, String specialtyCode) {
         boolean changed = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -172,7 +173,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteDoctor(String hospitalCode, String doctorCode) {
+    public synchronized boolean deleteDoctor(String hospitalCode, String doctorCode) {
         boolean changed = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -192,7 +193,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteRoom(String hospitalCode, String roomCode) {
+    public synchronized boolean deleteRoom(String hospitalCode, String roomCode) {
         boolean changed = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -213,7 +214,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
 
     // [NOTE] Supprime une demande précise en mémoire (implémentation du contrat HospitalRepository d'Ilyass).
     @Override
-    public boolean deleteRequest(String hospitalCode, String requestCode) {
+    public synchronized boolean deleteRequest(String hospitalCode, String requestCode) {
         boolean changed = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -233,7 +234,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deletePatient(String patientCode) {
+    public synchronized boolean deletePatient(String patientCode) {
         boolean deleted = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -251,7 +252,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteRoomType(String roomTypeCode) {
+    public synchronized boolean deleteRoomType(String roomTypeCode) {
         boolean deleted = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);
@@ -269,7 +270,7 @@ public final class InMemoryHospitalRepository implements HospitalRepository {
     }
 
     @Override
-    public boolean deleteEquipment(String equipmentCode) {
+    public synchronized boolean deleteEquipment(String equipmentCode) {
         boolean deleted = false;
         for (String k : new ArrayList<>(storage.keySet())) {
             HospitalWeek w = storage.get(k);

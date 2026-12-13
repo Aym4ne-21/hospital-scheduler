@@ -77,7 +77,8 @@ $ArgsList = @(
     "--input", $InputDir,
     "--main-jar", $MainJar,
     "--main-class", "com.hospitalscheduler.Main",
-    "--dest", $DestDir
+    "--dest", $DestDir,
+    "--java-options", "-Xmx1024m"
 )
 
 if ($ResolvedType -eq "msi" -or $ResolvedType -eq "exe") {

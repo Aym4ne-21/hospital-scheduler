@@ -19,6 +19,9 @@ public final class HospitalSchedulerApp extends Application {
     // [NOTE] Charge Dashboard.fxml, applique hospital-theme.css et ouvre l'application en plein écran.
     @Override
     public void start(Stage primaryStage) throws Exception {
+        try (var font = getClass().getResourceAsStream("/fonts/Inter.ttf")) {
+            if (font != null) javafx.scene.text.Font.loadFont(font, 13);
+        }
         FXMLLoader loader = new FXMLLoader(getClass().getResource("Dashboard.fxml"));
         Parent root = loader.load();
         this.dashboardController = loader.getController();
@@ -37,6 +40,7 @@ public final class HospitalSchedulerApp extends Application {
         primaryStage.setHeight(screenBounds.getHeight());
         primaryStage.setMaximized(true);
         primaryStage.show();
+        dashboardController.connectOnStartup();
     }
 
     @Override

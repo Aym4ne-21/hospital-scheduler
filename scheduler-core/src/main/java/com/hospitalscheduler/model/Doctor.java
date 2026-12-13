@@ -6,6 +6,7 @@ public class Doctor {
     private final long id;
     private final String name;
     private final String specialty;
+    private java.util.Set<String> specialties;
     private final List<TimeSlot> workingHours;
     private final List<TimeSlot> unavailableSlots;
 
@@ -13,9 +14,21 @@ public class Doctor {
         this.id = id;
         this.name = name;
         this.specialty = specialty;
+        this.specialties = specialty == null ? java.util.Set.of() : java.util.Set.of(specialty);
         this.workingHours = List.copyOf(workingHours);
         this.unavailableSlots = List.copyOf(unavailableSlots);
     }
+
+    public static Doctor withSpecialties(long id, String name, java.util.Set<String> specialties,
+                                        List<TimeSlot> hours, List<TimeSlot> unavailable) {
+        var values = new java.util.TreeSet<>(specialties);
+        Doctor doctor = new Doctor(id, name, values.isEmpty() ? null : values.first(), hours, unavailable);
+        doctor.specialties = java.util.Set.copyOf(values);
+        return doctor;
+    }
+
+    public java.util.Set<String> getSpecialties() { return specialties; }
+    public boolean hasSpecialty(String value) { return specialties.contains(value); }
 
     public long getId() {
         return id;

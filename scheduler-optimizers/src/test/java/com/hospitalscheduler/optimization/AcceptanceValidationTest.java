@@ -49,15 +49,17 @@ class AcceptanceValidationTest {
         metaheuristics.put("Memetic (GA + HC)", new GeneticOptimizer(
                 monday, GeneticConfig.defaults(), new HillClimbingLocalImprover()));
 
+        metaheuristics.put("Simulated Annealing", new com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer().forWeek(monday));
         int maxIterations = 25;
         for (Map.Entry<String, Optimizer> entry : metaheuristics.entrySet()) {
+            int budget = entry.getKey().equals("Simulated Annealing") ? 3000 : maxIterations;
             OptimizationRequest request = new OptimizationRequest(
                     problem,
-                    new OptimizationParameters(42L, maxIterations),
+                    new OptimizationParameters(42L, budget),
                     evaluator,
                     initial,
                     Set.of(),
-                    new StoppingPolicy(maxIterations, Optional.empty(), OptionalInt.empty()),
+                    new StoppingPolicy(budget, Optional.empty(), OptionalInt.empty()),
                     new RunControl()
             );
 
@@ -116,6 +118,7 @@ class AcceptanceValidationTest {
         nonExactMetaheuristics.put("Memetic (GA + HC)", new GeneticOptimizer(
                 monday, GeneticConfig.defaults(), new HillClimbingLocalImprover()));
 
+        nonExactMetaheuristics.put("Simulated Annealing", new com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer().forWeek(monday));
         for (Map.Entry<String, Optimizer> entry : nonExactMetaheuristics.entrySet()) {
             OptimizationRequest request = new OptimizationRequest(
                     problem,

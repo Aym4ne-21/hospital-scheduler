@@ -21,12 +21,13 @@ public record OptimizationConfiguration(String algorithmId, long seed, int maxIt
         this(algorithmId, seed, maxIterations, maxActiveTime, maxStagnantIterations, weights, initialization, "{}");
     }
     public OptimizationConfiguration {
-        if (!Set.of("greedy.v1", "bb.v1", "ga.v1", "hc.v1", "tabu.v1", "sa.v1").contains(Objects.requireNonNull(algorithmId)))
+        if (!Set.of("greedy.v1", "bb.v1", "ga.v1", "hc.v1", "tabu.v1", "sa.v1", "memetic.v1").contains(Objects.requireNonNull(algorithmId)))
             throw new IllegalArgumentException("Unsupported algorithm: " + algorithmId);
         stability = Objects.requireNonNull(stability);
-        if (stability.isPresent() && !Set.of("greedy.v1", "bb.v1", "ga.v1").contains(algorithmId))
+        if (stability.isPresent() && stability.get().type().equals("stability-integer.v1") && !Set.of("greedy.v1", "bb.v1", "ga.v1").contains(algorithmId))
             throw new IllegalArgumentException("Stability is not verified for this algorithm: " + algorithmId);
-        if (stability.isPresent()) com.hospitalscheduler.optimization.common.IntegerStabilityEvaluator.validateWeights(weights);
+        if (stability.isPresent() && stability.get().type().equals("stability-integer.v1"))
+            com.hospitalscheduler.optimization.common.IntegerStabilityEvaluator.validateWeights(weights);
         engineConfigJson = new OptimizationConfigurationCodec().engineConfig(algorithmId, engineConfigJson);
         Objects.requireNonNull(maxActiveTime); Objects.requireNonNull(maxStagnantIterations); Objects.requireNonNull(weights);
         if (!Set.of("structural-seed.v1", "saved-schedule.v1").contains(Objects.requireNonNull(initialization)))

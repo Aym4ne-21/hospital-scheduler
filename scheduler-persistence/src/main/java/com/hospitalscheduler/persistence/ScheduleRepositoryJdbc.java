@@ -132,6 +132,42 @@ public final class ScheduleRepositoryJdbc implements ScheduleRepository {
     }
 
     @Override
+    public Stored confirmCandidate(String code, long expectedConfirmedVersionId) {
+        return transaction(false, c -> {
+            long weekId;
+            try (var s = prepare(c, "SELECT w.id FROM hospital.schedule s JOIN hospital.schedule_week w ON w.id=s.schedule_week_id WHERE s.code=? FOR UPDATE OF w", code);
+                 var r = s.executeQuery()) {
+                if (!r.next()) throw new IllegalArgumentException("Unknown candidate");
+                weekId = r.getLong(1);
+            }
+            Stored candidate = read(c, "s.code=?", code).get(0);
+            if (candidate.snapshot().finalFitness() == null || candidate.snapshot().finalFitness().hardViolations() != 0
+                    || candidate.status() != Status.CANDIDATE && candidate.status() != Status.CONFIRMED)
+                throw new IllegalArgumentException("Only a feasible candidate can be confirmed");
+            long current = 0;
+            try (var s = prepare(c, "SELECT id FROM hospital.schedule WHERE schedule_week_id=? AND status='CONFIRMED'", weekId);
+                 var r = s.executeQuery()) {
+                if (r.next()) current = r.getLong(1);
+            }
+            if (current != expectedConfirmedVersionId)
+                throw new java.util.ConcurrentModificationException("Confirmed timetable changed; reload before confirming");
+            try (var s = prepare(c, """
+                    DELETE FROM hospital.confirmed_appointment x USING hospital.candidate_assignment a,hospital.schedule s
+                    WHERE x.candidate_assignment_id=a.id AND a.schedule_id=s.id AND s.schedule_week_id=?
+                    """, weekId)) { s.executeUpdate(); }
+            try (var s = prepare(c, "UPDATE hospital.schedule SET status='ARCHIVED' WHERE schedule_week_id=? AND status='CONFIRMED'", weekId)) {
+                s.executeUpdate();
+            }
+            try (var s = prepare(c, """
+                    INSERT INTO hospital.confirmed_appointment(candidate_assignment_id,request_id,doctor_id,room_id,starts_at,ends_at)
+                    SELECT id,request_id,doctor_id,room_id,starts_at,ends_at FROM hospital.candidate_assignment WHERE schedule_id=?
+                    """, candidate.id())) { s.executeUpdate(); }
+            try (var s = prepare(c, "UPDATE hospital.schedule SET status='CONFIRMED' WHERE id=?", candidate.id())) { s.executeUpdate(); }
+            return read(c, "s.code=?", code).get(0);
+        });
+    }
+
+    @Override
     public Optional<Stored> load(String scheduleCode) {
         Objects.requireNonNull(scheduleCode);
         return transaction(true, c -> read(c, "s.code=?", scheduleCode).stream().findFirst());

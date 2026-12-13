@@ -49,6 +49,7 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
     public static final double DEFAULT_REHEAT_FACTOR = 2.0;
     public static final int DEFAULT_MAX_REHEATS = 3;
 
+    private java.time.LocalDate monday;
     private final CoolingSchedule coolingSchedule;
     private final double hardPenaltyWeight;
     private final boolean autoCalibrateT0;
@@ -253,240 +254,134 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
         return Math.min(heated, maxTemperature);
     }
 
-    // ==================== BOUCLE D'OPTIMISATION ====================
+    /** Bind the hospital week explicitly for registry and application callers. */
+    public SimulatedAnnealingOptimizer forWeek(java.time.LocalDate monday) {
+        com.hospitalscheduler.repository.HospitalWeek.requireMonday(monday);
+        var copy = new SimulatedAnnealingOptimizer(coolingSchedule, hardPenaltyWeight, autoCalibrateT0,
+                targetInitialAcceptance, calibrationSamples, reheatingEnabled, reheatStagnationThreshold,
+                reheatFactor, maxReheats);
+        copy.monday = monday;
+        return copy;
+    }
 
-    // [NOTE] Exécute le Recuit Simulé (calibration T0 optionnelle, refroidissement, réchauffage optionnel, verrous).
     @Override
     public OptimizationResult optimize(OptimizationRequest request, ProgressListener listener) {
         Objects.requireNonNull(request);
         Objects.requireNonNull(listener);
+        java.time.LocalDate week = monday;
+        if (week == null) {
+            week = request.initialSchedule().getAppointments().stream()
+                    .map(a -> a.getTimeSlot().getStart().toLocalDate())
+                    .min(java.util.Comparator.naturalOrder()).orElse(java.time.LocalDate.of(2026, 11, 30))
+                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        }
+        var neighborhood = new com.hospitalscheduler.optimization.Neighborhood(week);
+        neighborhood.enumerate(request.problem(), request.initialSchedule(), request.lockedRequestIds(), () -> false);
+        return new Search(request, listener, neighborhood).run();
+    }
 
-        OptimizationProblem problem = request.problem();
-        FitnessEvaluator evaluator = request.fitnessEvaluator();
-        StoppingPolicy policy = request.stoppingPolicy();
-        RunControl control = request.runControl();
-        Set<Long> lockedIds = request.lockedRequestIds();
+    private final class Search {
+        private final OptimizationRequest request;
+        private final com.hospitalscheduler.optimization.Neighborhood neighborhood;
+        private final OptimizationRunTracker tracker;
+        private final Random random;
+        private EvaluatedSchedule current;
+        private StoppingPolicy.StopReason reason;
 
-        EvaluatedSchedule current = new EvaluatedSchedule(
-                request.initialSchedule(),
-                evaluator.evaluate(problem, request.initialSchedule()));
-        OptimizationRunTracker tracker = OptimizationRunTracker.start(
-                UUID.randomUUID(), control, current.schedule(), current.fitness(), listener);
-
-        Random random = new Random(request.parameters().seed());
-        List<Long> unlockedRequestIds = collectUnlockedRequestIds(current.schedule(), lockedIds);
-
-        // Calibration automatique optionnelle de T0 avant la boucle
-        CoolingSchedule activeCooling = coolingSchedule;
-        if (autoCalibrateT0 && !unlockedRequestIds.isEmpty() && calibrationSamples > 0
-                && request.parameters().maxIterations() > 0) {
-            double calibratedT0 = sampleAndCalibrateT0(
-                    problem, current, unlockedRequestIds, lockedIds, evaluator, random);
-            activeCooling = rebuildCoolingWithInitialT0(coolingSchedule, calibratedT0, request.parameters().maxIterations());
+        private Search(OptimizationRequest request, ProgressListener listener,
+                       com.hospitalscheduler.optimization.Neighborhood neighborhood) {
+            this.request = request;
+            this.neighborhood = neighborhood;
+            random = new Random(request.parameters().seed());
+            current = new EvaluatedSchedule(request.initialSchedule(),
+                    request.fitnessEvaluator().evaluate(request.problem(), request.initialSchedule()));
+            tracker = OptimizationRunTracker.start(UUID.randomUUID(), request.runControl(),
+                    current.schedule(), current.fitness(), listener);
         }
 
-        double maxTemperature = activeCooling.initialTemperature();
-        double temperatureMultiplier = 1.0;
-        int stagnantIterations = 0;
-        int reheatsDone = 0;
-        int lastBestImprovementIter = 0;
-
-        StoppingPolicy.StopReason stopReason = null;
-        while (stopReason == null) {
-            Optional<StoppingPolicy.StopReason> policyStop = policy.stopReason(
-                    tracker.completedIterations(),
-                    tracker.lastImprovementIteration(),
-                    control.activeTime());
-            if (policyStop.isPresent()) {
-                stopReason = policyStop.get();
-                break;
+        private OptimizationResult run() {
+            CoolingSchedule cooling = coolingSchedule;
+            if (autoCalibrateT0 && checkpoint()) {
+                List<Double> deltas = new ArrayList<>();
+                for (int i = 0; i < calibrationSamples && checkpoint(); i++) {
+                    Optional<MoveDescriptor> move = sampleMove();
+                    if (move.isEmpty()) break;
+                    EvaluatedSchedule sample = score(move.get());
+                    deltas.add(transitionDelta(current.fitness(), sample.fitness(), hardPenaltyWeight));
+                }
+                double initial = calibrateInitialTemperature(deltas, targetInitialAcceptance, cooling.initialTemperature());
+                if (cooling instanceof GeometricCooling geometric) {
+                    cooling = new GeometricCooling(initial, geometric.alpha(), Math.min(cooling.minTemperature(), initial));
+                } else {
+                    cooling = LinearCooling.overSteps(initial, Math.min(cooling.minTemperature(), initial * .01),
+                            Math.max(1, request.parameters().maxIterations()));
+                }
             }
-
-            try {
-                if (!control.checkpoint()) {
-                    stopReason = StoppingPolicy.StopReason.CANCELLED;
+            double multiplier = 1;
+            int lastReheat = 0;
+            int reheats = 0;
+            while (checkpoint()) {
+                Optional<MoveDescriptor> move = sampleMove();
+                if (move.isEmpty()) {
+                    if (reason == null) reason = StoppingPolicy.StopReason.COMPLETED;
                     break;
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                stopReason = StoppingPolicy.StopReason.INTERRUPTED;
-                break;
-            }
-
-            if (unlockedRequestIds.isEmpty()) {
-                stopReason = StoppingPolicy.StopReason.COMPLETED;
-                break;
-            }
-
-            double baseTemp = activeCooling.temperatureAt(tracker.completedIterations());
-            double temperature = Math.min(maxTemperature, Math.max(activeCooling.minTemperature(), baseTemp * temperatureMultiplier));
-
-            MoveDescriptor move = pickRandomMove(problem, current.schedule(), unlockedRequestIds, random);
-            Schedule neighborSchedule = move.applyTo(current.schedule(), problem, lockedIds);
-            EvaluatedSchedule candidate = new EvaluatedSchedule(
-                    neighborSchedule,
-                    evaluator.evaluate(problem, neighborSchedule));
-            double d = transitionDelta(current.fitness(), candidate.fitness(), hardPenaltyWeight);
-            tracker.recordEvaluation(candidate.schedule(), candidate.fitness());
-            if (shouldAccept(d, temperature, random)) {
-                current = candidate;
-            }
-
-            tracker.completeIteration();
-
-            // Suivi stagnation et réchauffage optionnel (E20)
-            if (tracker.lastImprovementIteration() > lastBestImprovementIter) {
-                lastBestImprovementIter = tracker.lastImprovementIteration();
-                stagnantIterations = 0;
-            } else {
-                stagnantIterations++;
-                if (reheatingEnabled && reheatsDone < maxReheats && stagnantIterations >= reheatStagnationThreshold) {
-                    double reheated = applyReheat(temperature, reheatFactor, maxTemperature);
-                    temperatureMultiplier = reheated / Math.max(1e-12, baseTemp);
-                    stagnantIterations = 0;
-                    reheatsDone++;
+                double base = cooling.temperatureAt(tracker.completedIterations());
+                double temperature = Math.min(cooling.initialTemperature(),
+                        Math.max(cooling.minTemperature(), base * multiplier));
+                EvaluatedSchedule candidate = score(move.get());
+                if (!checkpoint()) break;
+                if (shouldAccept(transitionDelta(current.fitness(), candidate.fitness(), hardPenaltyWeight), temperature, random)) {
+                    current = candidate;
+                }
+                tracker.completeIteration();
+                if (reheatingEnabled && reheats < maxReheats
+                        && tracker.completedIterations() - Math.max(tracker.lastImprovementIteration(), lastReheat) >= reheatStagnationThreshold) {
+                    multiplier = applyReheat(temperature, reheatFactor, cooling.initialTemperature()) / Math.max(1e-12, base);
+                    lastReheat = tracker.completedIterations();
+                    reheats++;
                 }
             }
+            return tracker.finish(tracker.bestFitness().hardViolations() == 0
+                    ? OptimizationStatus.FEASIBLE : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND, reason);
         }
 
-        OptimizationStatus status = (tracker.bestFitness().hardViolations() == 0)
-                ? OptimizationStatus.FEASIBLE
-                : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
-        return tracker.finish(status, stopReason);
-    }
-
-    // ==================== CALIBRATION & VOISINAGE ====================
-
-    private double sampleAndCalibrateT0(
-            OptimizationProblem problem,
-            EvaluatedSchedule initial,
-            List<Long> unlockedIds,
-            Set<Long> lockedIds,
-            FitnessEvaluator evaluator,
-            Random random) {
-        List<Double> deltas = new ArrayList<>();
-        for (int i = 0; i < calibrationSamples; i++) {
-            MoveDescriptor move = pickRandomMove(problem, initial.schedule(), unlockedIds, random);
-            Schedule sampleSchedule = move.applyTo(initial.schedule(), problem, lockedIds);
-            FitnessBreakdown sampleFit = evaluator.evaluate(problem, sampleSchedule);
-            deltas.add(transitionDelta(initial.fitness(), sampleFit, hardPenaltyWeight));
-        }
-        return calibrateInitialTemperature(deltas, targetInitialAcceptance, coolingSchedule.initialTemperature());
-    }
-
-    private static CoolingSchedule rebuildCoolingWithInitialT0(
-            CoolingSchedule template, double newT0, int maxIterations) {
-        double minT = Math.min(template.minTemperature(), newT0 * 0.01);
-        if (minT <= 0.0) {
-            minT = 1e-4;
-        }
-        if (template instanceof GeometricCooling) {
-            GeometricCooling geo = (GeometricCooling) template;
-            return new GeometricCooling(newT0, geo.alpha(), Math.min(minT, newT0));
-        }
-        if (template instanceof LinearCooling) {
-            if (minT < newT0) {
-                return LinearCooling.overSteps(newT0, minT, Math.max(1, maxIterations));
+        private Optional<MoveDescriptor> sampleMove() {
+            var move = neighborhood.sample(request.problem(), current.schedule(), request.lockedRequestIds(),
+                    random, 32, this::checkpoint);
+            if (move.isEmpty() && checkpoint()) {
+                var all = neighborhood.enumerate(request.problem(), current.schedule(), request.lockedRequestIds(), this::checkpoint);
+                if (all.hasNext()) return Optional.of(all.next());
             }
-            return new LinearCooling(newT0, ((LinearCooling) template).step(), newT0);
+            return move;
         }
-        return template;
-    }
 
-    private static List<Long> collectUnlockedRequestIds(Schedule schedule, Set<Long> lockedIds) {
-        List<Long> ids = new ArrayList<>();
-        for (Appointment a : schedule.getAppointments()) {
-            long reqId = a.getRequest().getId();
-            if (!lockedIds.contains(reqId)) {
-                ids.add(reqId);
+        private EvaluatedSchedule score(MoveDescriptor move) {
+            Schedule candidate = move.applyTo(current.schedule(), request.problem(), request.lockedRequestIds());
+            FitnessBreakdown fitness = request.fitnessEvaluator().evaluate(request.problem(), candidate);
+            tracker.recordEvaluation(candidate, fitness);
+            return new EvaluatedSchedule(candidate, fitness);
+        }
+
+        private boolean checkpoint() {
+            if (reason != null) return false;
+            reason = request.stoppingPolicy().stopReason(tracker.completedIterations(),
+                    tracker.lastImprovementIteration(), request.runControl().activeTime()).orElse(null);
+            if (reason != null) return false;
+            if (Thread.currentThread().isInterrupted()) {
+                reason = StoppingPolicy.StopReason.INTERRUPTED;
+                return false;
             }
-        }
-        return ids;
-    }
-
-    private static MoveDescriptor pickRandomMove(
-            OptimizationProblem problem,
-            Schedule current,
-            List<Long> unlockedIds,
-            Random random) {
-
-        long reqId = unlockedIds.get(random.nextInt(unlockedIds.size()));
-        Appointment target = findAppointmentByRequestId(current, reqId);
-        AppointmentRequest req = target.getRequest();
-
-        int moveType = random.nextInt(4);
-        if (moveType == 0) {
-            LocalDateTime newStart = pickRandomStart(req, target.getDoctor(), target.getTimeSlot().getStart(), random);
-            return new MoveDescriptor.MoveAppointment(reqId, newStart);
-        } else if (moveType == 1) {
-            Doctor newDoc = pickRandomDoctor(req, problem.getDoctors(), target.getDoctor(), random);
-            return new MoveDescriptor.ChangeDoctor(reqId, newDoc.getId());
-        } else if (moveType == 2) {
-            Room newRoom = pickRandomRoom(req, problem.getRooms(), target.getRoom(), random);
-            return new MoveDescriptor.ChangeRoom(reqId, newRoom.getId());
-        } else if (unlockedIds.size() >= 2) {
-            long otherId = reqId;
-            while (otherId == reqId) {
-                otherId = unlockedIds.get(random.nextInt(unlockedIds.size()));
+            try {
+                if (!request.runControl().checkpoint()) reason = StoppingPolicy.StopReason.CANCELLED;
+                else if (Thread.currentThread().isInterrupted()) reason = StoppingPolicy.StopReason.INTERRUPTED;
+                else reason = request.stoppingPolicy().stopReason(tracker.completedIterations(),
+                        tracker.lastImprovementIteration(), request.runControl().activeTime()).orElse(null);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                reason = StoppingPolicy.StopReason.INTERRUPTED;
             }
-            return new MoveDescriptor.SwapAppointments(reqId, otherId);
-        } else {
-            LocalDateTime newStart = pickRandomStart(req, target.getDoctor(), target.getTimeSlot().getStart(), random);
-            return new MoveDescriptor.MoveAppointment(reqId, newStart);
+            return reason == null;
         }
-    }
-
-    private static Appointment findAppointmentByRequestId(Schedule schedule, long reqId) {
-        for (Appointment a : schedule.getAppointments()) {
-            if (a.getRequest().getId() == reqId) {
-                return a;
-            }
-        }
-        throw new IllegalArgumentException("Demande introuvable dans le planning : " + reqId);
-    }
-
-    private static LocalDateTime pickRandomStart(
-            AppointmentRequest req, Doctor doctor, LocalDateTime fallbackStart, Random random) {
-        int durationMin = Math.max(15, req.getDurationMinutes());
-        List<TimeSlot> windows = !req.getAvailableSlots().isEmpty()
-                ? req.getAvailableSlots()
-                : doctor.getWorkingHours();
-        if (windows.isEmpty()) {
-            return fallbackStart;
-        }
-        TimeSlot chosenWindow = windows.get(random.nextInt(windows.size()));
-        long windowMinutes = Duration.between(chosenWindow.getStart(), chosenWindow.getEnd()).toMinutes();
-        if (windowMinutes < durationMin) {
-            return fallbackStart;
-        }
-        int maxSteps = (int) ((windowMinutes - durationMin) / 15L);
-        int stepOffset = (maxSteps > 0) ? random.nextInt(maxSteps + 1) : 0;
-        return chosenWindow.getStart().plusMinutes(stepOffset * 15L);
-    }
-
-    private static Doctor pickRandomDoctor(
-            AppointmentRequest req, List<Doctor> allDoctors, Doctor fallback, Random random) {
-        if (allDoctors.isEmpty()) return fallback;
-        List<Doctor> matching = new ArrayList<>();
-        for (Doctor d : allDoctors) {
-            if (req.getSpecialty() != null && req.getSpecialty().equals(d.getSpecialty())) {
-                matching.add(d);
-            }
-        }
-        List<Doctor> pool = matching.isEmpty() ? allDoctors : matching;
-        return pool.get(random.nextInt(pool.size()));
-    }
-
-    private static Room pickRandomRoom(
-            AppointmentRequest req, List<Room> allRooms, Room fallback, Random random) {
-        if (allRooms.isEmpty()) return fallback;
-        List<Room> matching = new ArrayList<>();
-        for (Room r : allRooms) {
-            if (r.getEquipment().containsAll(req.getRequiredEquipment())) {
-                matching.add(r);
-            }
-        }
-        List<Room> pool = matching.isEmpty() ? allRooms : matching;
-        return pool.get(random.nextInt(pool.size()));
     }
 }

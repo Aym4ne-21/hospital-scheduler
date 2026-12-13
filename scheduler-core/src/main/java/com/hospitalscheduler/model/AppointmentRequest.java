@@ -12,6 +12,16 @@ public class AppointmentRequest {
     private final int urgency;
     private final List<TimeSlot> availableSlots;
     private final Set<String> requiredEquipment;
+    private final List<Preference> preferredWindows;
+
+    public record Preference(java.time.LocalDateTime start, java.time.LocalDateTime end, double weight) {
+        public Preference {
+            if (!start.isBefore(end) || !Double.isFinite(weight) || weight <= 0)
+                throw new IllegalArgumentException("Invalid preferred window");
+        }
+    }
+    public List<Preference> getPreferredWindows() { return preferredWindows; }
+
 
     public AppointmentRequest(
             long id,
@@ -22,6 +32,12 @@ public class AppointmentRequest {
             List<TimeSlot> availableSlots,
             Set<String> requiredEquipment) {
 
+        this(id, patient, specialty, durationMinutes, urgency, availableSlots, requiredEquipment, List.of());
+    }
+
+    public AppointmentRequest(long id, Patient patient, String specialty, int durationMinutes, int urgency,
+                              List<TimeSlot> availableSlots, Set<String> requiredEquipment, List<Preference> preferences) {
+        this.preferredWindows = List.copyOf(preferences);
         this.id = id;
         this.patient = patient;
         this.specialty = specialty;

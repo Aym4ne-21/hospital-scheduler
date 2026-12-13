@@ -1,0 +1,11 @@
+algorithm,instance,point,hard_violations,soft_cost
+hc.v1,exact-reference-6.json,0,0,22.0
+hc.v1,exact-reference-6.json,1,0,22.0
+hc.v1,exact-reference-6.json,2,0,22.0
+hc.v1,exact-reference-6.json,3,0,22.0
+hc.v1,exact-reference-6.json,4,0,22.0
+hc.v1,exact-reference-6.json,5,0,22.0
+hc.v1,reference-30.json,0,0,750.0631436314363
+hc.v1,reference-30.json,1,0,750.0631436314363
+hc.v1,reference-150.json,0,0,25560.183739837397
+hc.v1,reference-150.json,1,0,25560.183739837397

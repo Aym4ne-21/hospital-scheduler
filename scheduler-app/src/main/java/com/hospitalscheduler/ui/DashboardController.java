@@ -9,7 +9,7 @@ import javafx.fxml.FXML;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.chart.AreaChart;
+import javafx.scene.chart.BarChart;
 import javafx.scene.chart.CategoryAxis;
 import javafx.scene.chart.NumberAxis;
 import javafx.scene.chart.XYChart;
@@ -77,19 +77,14 @@ public final class DashboardController {
     private final Label kpiResourcesSub = new Label("Médecins / Salles");
     private final Label kpiPatientsVal = new Label("0");
     private final Label kpiPatientsSub = new Label("Patients enregistrés");
-    private final Label kpiDatasetVal = new Label("DEMO");
-    private final Label kpiDatasetSub = new Label("Démonstration");
+    private final Label kpiDatasetVal = new Label("—");
+    private final Label kpiDatasetSub = new Label("Connexion requise");
 
     // Graphique Vue d'ensemble (répartition des demandes Lun-Ven)
-    private final AreaChart<String, Number> weeklyActivityChart;
+    private final BarChart<String, Number> weeklyActivityChart;
 
     // Carte bleue Hero (Dataset actif)
-    private final Label heroWeekBadge = new Label("Sem. —");
-    private final Label heroPrimaryTitle = new Label("CHU-DEMO");
-    private final Label heroSubtitle = new Label("Démonstration");
-    private final Label heroStatRequests = new Label("0");
-    private final Label heroStatSeed = new Label("Démo");
-    private final Label heroStatProfile = new Label("DEMO");
+    private final Label dataContextLabel = new Label("Connexion à PostgreSQL requise");
 
     // Listes dynamiques Vue d'ensemble (Demandes + Équipe Médicale)
     private final VBox overviewRequestsContainer = new VBox(8);
@@ -115,17 +110,27 @@ public final class DashboardController {
                 this.algorithmSettingsController,
                 () -> showView(planningView, btnCalendar),
                 msg -> setFeedback(msg, false));
-        this.experimentLabController = new ExperimentLabController(this.dataService);
+        this.experimentLabController = new ExperimentLabController(this.dataService, algorithmSettingsController);
 
         CategoryAxis xWeek = new CategoryAxis();
         NumberAxis yWeek = new NumberAxis();
         yWeek.setMinorTickVisible(false);
-        this.weeklyActivityChart = new AreaChart<>(xWeek, yWeek);
+        yWeek.setTickUnit(1);
+        yWeek.setTickLabelFormatter(new NumberAxis.DefaultFormatter(yWeek) {
+            @Override public String toString(Number value) { return value.doubleValue() == Math.rint(value.doubleValue()) ? String.valueOf(value.intValue()) : ""; }
+        });
+        this.weeklyActivityChart = new BarChart<>(xWeek, yWeek);
         this.weeklyActivityChart.setAnimated(false);
-        this.weeklyActivityChart.setLegendVisible(true);
+        this.weeklyActivityChart.setLegendVisible(false);
+        weeklyActivityChart.setCategoryGap(48);
+        weeklyActivityChart.setVerticalGridLinesVisible(false);
+        weeklyActivityChart.getStyleClass().add("confirmed-activity-chart");
         this.weeklyActivityChart.setPrefHeight(230);
 
-        this.dataService.addStateListener(this::refreshAllBindings);
+        this.dataService.addStateListener(() -> {
+            if (javafx.application.Platform.isFxApplicationThread()) refreshAllBindings();
+            else javafx.application.Platform.runLater(this::refreshAllBindings);
+        });
     }
 
     // [NOTE] Appelé automatiquement par FXMLLoader à l'ouverture de Dashboard.fxml pour construire et remplir l'interface.
@@ -151,6 +156,7 @@ public final class DashboardController {
     // [NOTE] Arrête les exécutions en arrière-plan lors de la fermeture de la fenêtre principale.
     public void shutdown() {
         liveRunController.shutdown();
+        experimentLabController.shutdown();
     }
 
     // [NOTE] Assemble la structure principale : barre latérale fixe à gauche + contenu (topbar, vue active, pied de page) à droite.
@@ -179,7 +185,7 @@ public final class DashboardController {
 
     // ==================== SIDEBAR STATIQUE SIMPLE ====================
 
-    private static final double SIDEBAR_WIDTH = 205.0;
+    private static final double SIDEBAR_WIDTH = 244.0;
 
     // [NOTE] Construit la barre de navigation latérale fixe (sans animation).
     private VBox buildSidebar() {
@@ -197,7 +203,7 @@ public final class DashboardController {
         VBox brandTexts = new VBox(1);
         Label brandTitle = new Label("Hospital Scheduler");
         brandTitle.getStyleClass().add("sidebar-brand-title");
-        Label brandSub = new Label("Planification CHU");
+        Label brandSub = new Label("Consultations hospitalières");
         brandSub.getStyleClass().add("sidebar-brand-sub");
         brandTexts.getChildren().addAll(brandTitle, brandSub);
         brandBox.getChildren().addAll(logoBadge, brandTexts);
@@ -319,7 +325,7 @@ public final class DashboardController {
                 createModernKpiCard("Demandes Actives", kpiRequestsVal, kpiRequestsSub, UiIcons.CLIPBOARD, "#0B63F6"),
                 createModernKpiCard("Médecins & Salles", kpiResourcesVal, kpiResourcesSub, UiIcons.DOCTOR, "#14B8A6"),
                 createModernKpiCard("Patients", kpiPatientsVal, kpiPatientsSub, UiIcons.CHECK_CIRCLE, "#7C3AED"),
-                createModernKpiCard("Profil Dataset", kpiDatasetVal, kpiDatasetSub, UiIcons.PULSE, "#F59E0B")
+                createModernKpiCard("Qualité du planning", kpiDatasetVal, kpiDatasetSub, UiIcons.PULSE, "#F59E0B")
         );
 
         HBox middleRow = new HBox(18);
@@ -328,12 +334,7 @@ public final class DashboardController {
         VBox chartCard = buildOverviewChartCard();
         HBox.setHgrow(chartCard, Priority.ALWAYS);
 
-        VBox heroCard = buildOverviewHeroCard();
-        heroCard.setPrefWidth(340);
-        heroCard.setMinWidth(310);
-        heroCard.setMaxWidth(380);
-
-        middleRow.getChildren().addAll(chartCard, heroCard);
+        middleRow.getChildren().add(chartCard);
 
         HBox bottomRow = new HBox(18);
         bottomRow.setAlignment(Pos.TOP_LEFT);
@@ -346,7 +347,11 @@ public final class DashboardController {
 
         bottomRow.getChildren().addAll(requestsCard, rightCard);
 
-        overviewView.getChildren().addAll(kpiRow, middleRow, bottomRow);
+        Label heading = new Label("Tableau de bord");
+        heading.getStyleClass().add("page-title");
+        Label subtitle = new Label("Organisez les consultations, suivez les ressources et préparez la semaine.");
+        subtitle.getStyleClass().add("page-subtitle");
+        overviewView.getChildren().addAll(new VBox(5, heading, subtitle, dataContextLabel), kpiRow, middleRow, bottomRow);
     }
 
     private HBox createModernKpiCard(String title, Label valLabel, Label subLabel, String iconSvg, String badgeHex) {
@@ -371,68 +376,14 @@ public final class DashboardController {
         card.setPadding(new Insets(16, 18, 12, 18));
 
         VBox titles = new VBox(2);
-        Label cTitle = new Label("Répartition Hebdomadaire des Demandes");
+        Label cTitle = new Label("Rendez-vous confirmés par jour");
         cTitle.getStyleClass().add("card-title");
-        Label cSub = new Label("Nombre de demandes par jour (Lun–Ven) et part des urgentes/prioritaires");
+        Label cSub = new Label("Nombre de réservations confirmées dans PostgreSQL pour la semaine sélectionnée.");
         cSub.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748B;");
         titles.getChildren().addAll(cTitle, cSub);
 
         card.getChildren().addAll(titles, weeklyActivityChart);
         return card;
-    }
-
-    private VBox buildOverviewHeroCard() {
-        VBox card = new VBox(12);
-        card.getStyleClass().add("hero-blue-card");
-        card.setAlignment(Pos.TOP_LEFT);
-
-        HBox topMeta = new HBox(8);
-        topMeta.setAlignment(Pos.CENTER_LEFT);
-        Label cardTag = new Label("Jeu de Données Actif");
-        cardTag.getStyleClass().add("card-title");
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        heroWeekBadge.setStyle("-fx-background-color: #F1F5F9; -fx-text-fill: #475569; -fx-font-size: 11px; -fx-padding: 3 8; -fx-background-radius: 4px;");
-        topMeta.getChildren().addAll(cardTag, sp, heroWeekBadge);
-
-        VBox centerTitles = new VBox(2);
-        heroPrimaryTitle.setStyle("-fx-text-fill: #0F172A; -fx-font-size: 15px; -fx-font-weight: bold;");
-        heroSubtitle.setStyle("-fx-text-fill: #64748B; -fx-font-size: 11.5px;");
-        heroSubtitle.setWrapText(true);
-        centerTitles.getChildren().addAll(heroPrimaryTitle, heroSubtitle);
-
-        HBox statsRow = new HBox(8);
-        statsRow.setAlignment(Pos.CENTER);
-        statsRow.getChildren().addAll(
-                createHeroStatPill("Demandes", heroStatRequests),
-                createHeroStatPill("Graine", heroStatSeed),
-                createHeroStatPill("Profil", heroStatProfile)
-        );
-
-        Button openDataBtn = new Button("Gérer les données");
-        openDataBtn.getStyleClass().add("btn-soft");
-        openDataBtn.setMaxWidth(Double.MAX_VALUE);
-        openDataBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
-
-        card.getChildren().addAll(topMeta, centerTitles, statsRow, openDataBtn);
-        return card;
-    }
-
-    private VBox createHeroStatPill(String caption, Label valueLbl) {
-        VBox wrapper = new VBox(3);
-        wrapper.setAlignment(Pos.CENTER);
-        HBox.setHgrow(wrapper, Priority.ALWAYS);
-
-        Label capLbl = new Label(caption);
-        capLbl.setStyle("-fx-text-fill: #64748B; -fx-font-size: 10.5px;");
-
-        valueLbl.setStyle("-fx-text-fill: #0F172A; -fx-font-size: 13px; -fx-font-weight: bold;");
-        StackPane pill = new StackPane(valueLbl);
-        pill.getStyleClass().add("hero-stat-pill");
-        pill.setMaxWidth(Double.MAX_VALUE);
-
-        wrapper.getChildren().addAll(capLbl, pill);
-        return wrapper;
     }
 
     private VBox buildOverviewRequestsCard() {
@@ -509,6 +460,9 @@ public final class DashboardController {
         Button saveCandBtn = new Button("Sauver Candidat");
         saveCandBtn.getStyleClass().add("btn-success");
         saveCandBtn.setOnAction(e -> handleSaveCandidate());
+        Button confirmBtn = new Button("Confirmer");
+        confirmBtn.getStyleClass().add("btn-primary");
+        confirmBtn.setOnAction(e -> handleConfirmCandidate());
 
         savedVersionsCombo.setPromptText("Versions sauvegardées...");
         savedVersionsCombo.setPrefWidth(240);
@@ -519,7 +473,7 @@ public final class DashboardController {
 
         FlowPane actionRow = new FlowPane(10, 8);
         actionRow.setAlignment(Pos.CENTER_LEFT);
-        actionRow.getChildren().addAll(runBtn, saveCandBtn, new Label("Historique :"), savedVersionsCombo, loadCandBtn);
+        actionRow.getChildren().addAll(runBtn, saveCandBtn, confirmBtn, new Label("Historique :"), savedVersionsCombo, loadCandBtn);
 
         // Barre de filtres + légende
         Button allBtn = new Button("Vue Globale");
@@ -642,16 +596,23 @@ public final class DashboardController {
     }
 
     // [NOTE] Sauvegarde le planning optimisé courant dans le repository actif (PostgreSQL ou Mémoire).
+    private void handleConfirmCandidate() {
+        try {
+            var stored = dataService.confirmCurrentCandidate();
+            setFeedback("Planning confirmé : " + stored.snapshot().code(), false);
+        } catch (RuntimeException error) {
+            showAlert(Alert.AlertType.ERROR, "Confirmation impossible", error.getMessage());
+        }
+    }
+
     private void handleSaveCandidate() {
         if (dataService.getCurrentResult() == null) {
             showAlert(Alert.AlertType.INFORMATION, "Aucun planning", "Lancez d'abord une optimisation avant de sauvegarder un candidat.");
             return;
         }
         try {
-            ScheduleSnapshot.Algorithm alg = algorithmSettingsController.buildAlgorithmMetadata();
-            OptimizationParameters params = algorithmSettingsController.buildOptimizationParameters();
-            String code = "SCH-" + alg.code().replace(".", "-").toUpperCase() + "-" + (System.currentTimeMillis() % 100000);
-            dataService.saveCurrentCandidate(code, alg, algorithmSettingsController.buildParametersJson(), params.seed());
+            String code = "SCH-" + java.util.UUID.randomUUID();
+            dataService.saveCompletedRun(code);
             setFeedback("Planning candidat sauvegardé : " + code, false);
         } catch (RuntimeException ex) {
             showAlert(Alert.AlertType.ERROR, "Erreur de sauvegarde", ex.getMessage());
@@ -760,22 +721,12 @@ public final class DashboardController {
             try {
                 String docCode = labelToCode.get(docCombo.getValue());
                 int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
-                Optimizer rescheduler = new SimulatedAnnealingOptimizer(
-                        algorithmSettingsController.buildCoolingSchedule(),
-                        algorithmSettingsController.isSaAutoCalibrateEnabled(),
-                        algorithmSettingsController.isSaReheatingEnabled());
-                HospitalDataService.RescheduleOutcome out = dataService.rescheduleDoctorAbsence(
-                        docCode, dayIdx, rescheduler,
-                        algorithmSettingsController.buildOptimizationParameters(),
-                        algorithmSettingsController.buildFitnessEvaluator(),
-                        algorithmSettingsController.buildStoppingPolicy());
-                String msg = String.format(
-                        Locale.US,
-                        "Replanification Absence (%s, %s) : %d rendez-vous modifiés • %d verrou(s) préservé(s) • Violations : %d • Coût : %.2f",
-                        docCode, dayCombo.getValue(), out.changedBookings(), out.preservedLocks(),
-                        out.result().bestFitness().hardViolations(), out.result().bestFitness().softCost());
-                dragScoreBanner.setText(msg);
-                setFeedback(msg, out.result().bestFitness().hardViolations() > 0);
+                var config = algorithmSettingsController.buildOptimizationConfiguration(
+                        algorithmSettingsController.buildAlgorithmMetadata().code());
+                var optimizer = dataService.getOptimizerRegistry().create(config.algorithmId(), week.startsOn(), config.engineConfigJson());
+                var evaluator = algorithmSettingsController.buildFitnessEvaluator();
+                replanInBackground(() -> dataService.rescheduleDoctorAbsence(docCode, dayIdx, optimizer,
+                        config.parameters(), evaluator, config.stoppingPolicy(), config));
             } catch (RuntimeException ex) {
                 showAlert(Alert.AlertType.ERROR, "Erreur de replanification", ex.getMessage());
             }
@@ -830,23 +781,13 @@ public final class DashboardController {
         if (choice.isPresent() && choice.get() == ButtonType.OK) {
             try {
                 int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
-                Optimizer rescheduler = new SimulatedAnnealingOptimizer(
-                        algorithmSettingsController.buildCoolingSchedule(),
-                        algorithmSettingsController.isSaAutoCalibrateEnabled(),
-                        algorithmSettingsController.isSaReheatingEnabled());
-                HospitalDataService.RescheduleOutcome out = dataService.rescheduleUrgentArrival(
-                        nameField.getText(), specCombo.getValue(), durCombo.getValue(), dayIdx,
-                        rescheduler,
-                        algorithmSettingsController.buildOptimizationParameters(),
-                        algorithmSettingsController.buildFitnessEvaluator(),
-                        algorithmSettingsController.buildStoppingPolicy());
-                String msg = String.format(
-                        Locale.US,
-                        "Replanification Urgence (%s) : %d rendez-vous modifiés • %d verrou(s) préservé(s) • Violations : %d • Coût : %.2f",
-                        nameField.getText().trim(), out.changedBookings(), out.preservedLocks(),
-                        out.result().bestFitness().hardViolations(), out.result().bestFitness().softCost());
-                dragScoreBanner.setText(msg);
-                setFeedback(msg, out.result().bestFitness().hardViolations() > 0);
+                var config = algorithmSettingsController.buildOptimizationConfiguration(
+                        algorithmSettingsController.buildAlgorithmMetadata().code());
+                var optimizer = dataService.getOptimizerRegistry().create(config.algorithmId(), week.startsOn(), config.engineConfigJson());
+                var evaluator = algorithmSettingsController.buildFitnessEvaluator();
+                String patient = nameField.getText(); String specialty = specCombo.getValue(); int duration = durCombo.getValue();
+                replanInBackground(() -> dataService.rescheduleUrgentArrival(patient, specialty, duration, dayIdx, optimizer,
+                        config.parameters(), evaluator, config.stoppingPolicy(), config));
             } catch (RuntimeException ex) {
                 showAlert(Alert.AlertType.ERROR, "Erreur d'arrivée urgente", ex.getMessage());
             }
@@ -854,6 +795,27 @@ public final class DashboardController {
     }
 
     // [NOTE] Imprime la fiche de convocation du rendez-vous sélectionné via javafx.print.PrinterJob.
+    private void replanInBackground(java.util.concurrent.Callable<HospitalDataService.RescheduleOutcome> action) {
+        var before = dataService.editorSnapshot();
+        mainLayout.setDisable(true);
+        setFeedback("Replanification en cours…", false);
+        javafx.concurrent.Task<HospitalDataService.RescheduleOutcome> task = new javafx.concurrent.Task<>() {
+            @Override protected HospitalDataService.RescheduleOutcome call() throws Exception { return action.call(); }
+        };
+        task.setOnSucceeded(e -> {
+            mainLayout.setDisable(false);
+            var result = task.getValue();
+            String message = result.changedBookings() + " rendez-vous modifiés · " + result.preservedLocks()
+                    + " verrous conservés · " + result.result().bestFitness().hardViolations() + " conflits";
+            dragScoreBanner.setText(message); setFeedback(message, result.result().bestFitness().hardViolations() > 0);
+        });
+        task.setOnFailed(e -> {
+            mainLayout.setDisable(false); dataService.restoreEditor(before);
+            showAlert(Alert.AlertType.ERROR, "Replanification impossible", task.getException().getMessage());
+        });
+        Thread worker = new Thread(task, "rescheduling"); worker.setDaemon(true); worker.start();
+    }
+
     private void handlePrintSelectedSlip() {
         com.hospitalscheduler.model.Appointment sel = calendarCanvas.getSelectedAppointment();
         if (sel == null) {
@@ -877,52 +839,56 @@ public final class DashboardController {
     // ==================== ACTIONS PERSISTANCE (J2-YO) ====================
 
     // [NOTE] Ouvre la fenêtre de connexion PostgreSQL (URL JDBC, user, password) ou bascule en Mode Mémoire.
+    public void connectOnStartup() {
+        try { connectDatabase(new DatabaseProfiles().startup(), null); }
+        catch(RuntimeException error) { setFeedback("Configurez une connexion PostgreSQL : " + error.getMessage(), true); }
+    }
+
+    private void connectDatabase(DatabaseConfig config, DatabaseProfiles.Profile profile) {
+        setFeedback("Connexion à " + config.displayName() + "…", false);
+        var task = new javafx.concurrent.Task<Void>() {
+            @Override protected Void call() throws Exception { dataService.connectToPostgres(config); return null; }
+        };
+        task.setOnSucceeded(e -> {
+            try { if(profile != null) new DatabaseProfiles().save(profile,config); }
+            catch(java.io.IOException error) { setFeedback("Connecté ; impossible de mémoriser le profil.",true); return; }
+            refreshAllBindings();
+            setFeedback("Connecté à " + config.displayName() + ". Données chargées depuis la base.", false);
+        });
+        task.setOnFailed(e -> setFeedback("Connexion impossible. Vérifiez le profil PostgreSQL : " + task.getException().getMessage(),true));
+        Thread worker = new Thread(task,"database-connection");worker.setDaemon(true);worker.start();
+    }
+
     private void showDatabaseDialog() {
+        var profiles = new DatabaseProfiles();
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Connexion PostgreSQL");
-        dialog.setHeaderText("Configurez la connexion à la base de données PostgreSQL.");
-
-        ButtonType connectBtnType = new ButtonType("Tester & Connecter", ButtonBar.ButtonData.OK_DONE);
-        ButtonType offlineBtnType = new ButtonType("Mode Mémoire (Hors-ligne)", ButtonBar.ButtonData.OTHER);
-        dialog.getDialogPane().getButtonTypes().addAll(connectBtnType, offlineBtnType, ButtonType.CANCEL);
-
-        DatabaseConfig current = dataService.getActiveDbConfig();
-        TextField urlField = new TextField(current.getJdbcUrl());
-        urlField.setPrefWidth(430);
-        TextField userField = new TextField(current.getUser());
-        PasswordField passField = new PasswordField();
-        passField.setText(current.getPassword());
-        passField.setPromptText("Mot de passe de la base de données");
-
-        GridPane grid = new GridPane();
-        grid.setHgap(12);
-        grid.setVgap(10);
-        grid.setPadding(new Insets(16));
-        grid.add(new Label("URL JDBC :"), 0, 0);
-        grid.add(urlField, 1, 0);
-        grid.add(new Label("Utilisateur :"), 0, 1);
-        grid.add(userField, 1, 1);
-        grid.add(new Label("Mot de passe :"), 0, 2);
-        grid.add(passField, 1, 2);
+        dialog.setTitle("Base de données");
+        dialog.setHeaderText("Choisissez PostgreSQL local ou Supabase. Chaque profil conserve ses paramètres.");
+        ButtonType connect = new ButtonType("Connecter",ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(connect,ButtonType.CANCEL);
+        ComboBox<DatabaseProfiles.Profile> choice = new ComboBox<>();
+        choice.getItems().setAll(DatabaseProfiles.Profile.values());choice.setValue(profiles.active());
+        TextField url = new TextField();url.setPrefWidth(520);
+        TextField user = new TextField();PasswordField password = new PasswordField();
+        Runnable fill = () -> {
+            var config=profiles.config(choice.getValue());
+            url.setText(choice.getValue()==DatabaseProfiles.Profile.SUPABASE&&!profiles.configured(choice.getValue())?"":config.getJdbcUrl());
+            user.setText(choice.getValue()==DatabaseProfiles.Profile.SUPABASE&&!profiles.configured(choice.getValue())?"postgres":config.getUser());
+            password.setText(config.getPassword());
+            url.setPromptText("jdbc:postgresql://hôte:5432/postgres");
+        };
+        choice.setOnAction(e->fill.run());fill.run();
+        GridPane grid=new GridPane();grid.setHgap(12);grid.setVgap(12);grid.setPadding(new Insets(16));
+        grid.addRow(0,new Label("Profil"),choice);grid.addRow(1,new Label("Connexion PostgreSQL"),url);
+        grid.addRow(2,new Label("Utilisateur"),user);grid.addRow(3,new Label("Mot de passe"),password);
+        Label help=new Label("Supabase : copiez la connexion directe ou Session pooler depuis Connect. SSL est activé pour ce profil.");
+        help.setWrapText(true);help.setMaxWidth(520);grid.add(help,1,4);
         dialog.getDialogPane().setContent(grid);
-
-        Optional<ButtonType> result = dialog.showAndWait();
-        if (result.isPresent()) {
-            ButtonType choice = result.get();
-            if (choice == connectBtnType) {
-                try {
-                    DatabaseConfig cfg = new DatabaseConfig(urlField.getText(), userField.getText(), passField.getText());
-                    dataService.connectToPostgres(cfg);
-                    setFeedback("Connecté à PostgreSQL (" + cfg.getUser() + ") !", false);
-                } catch (Exception ex) {
-                    showAlert(Alert.AlertType.ERROR, "Échec de connexion PostgreSQL",
-                            "Impossible de se connecter à PostgreSQL :\n" + ex.getMessage());
-                    setFeedback("Échec connexion PostgreSQL : " + ex.getMessage(), true);
-                }
-            } else if (choice == offlineBtnType) {
-                dataService.switchToInMemoryMode();
-                setFeedback("Basculé en Mode Mémoire (hors-ligne).", false);
-            }
+        if(dialog.showAndWait().orElse(ButtonType.CANCEL)==connect) {
+            try {
+                if(url.getText().isBlank())throw new IllegalArgumentException("Renseignez l'adresse PostgreSQL.");
+                connectDatabase(new DatabaseConfig(url.getText(),user.getText(),password.getText(),choice.getValue()==DatabaseProfiles.Profile.SUPABASE),choice.getValue());
+            } catch(RuntimeException error) { setFeedback(error.getMessage(),true); }
         }
     }
 
@@ -932,7 +898,7 @@ public final class DashboardController {
         LocalDate monday = DemoInstanceFactory.ensureMonday(mondayDatePicker.getValue());
         mondayDatePicker.setValue(monday);
         if (code.isEmpty()) {
-            setFeedback("Saisissez un code hôpital (ex: CHU-DEMO).", true);
+            setFeedback("Saisissez un code hôpital (ex: HOSPITAL).", true);
             return;
         }
         try {
@@ -965,14 +931,17 @@ public final class DashboardController {
     // [NOTE] Synchronise tous les composants UI (badge DB, 4 KPI, carte Hero, graphique et listes) dès que les données changent.
     private void refreshAllBindings() {
         HospitalWeek week = dataService.getCurrentWeek();
-        HospitalWeekJsonCodec.DatasetMetadata meta = dataService.getLastDatasetMetadata();
+        settingsView.setDisable(!dataService.isReady());
+        planningView.setDisable(!dataService.isReady());
+        dataManagementController.getRoot().setDisable(!dataService.isReady());
+        experimentLabController.getRoot().setDisable(!dataService.isReady());
 
         dbModeBadge.getStyleClass().removeAll("badge-db-on", "badge-db-off");
         if (dataService.isPostgresConnected()) {
-            dbModeBadge.setText("● PostgreSQL");
+            dbModeBadge.setText("● " + dataService.getActiveDbConfig().displayName());
             dbModeBadge.getStyleClass().add("badge-db-on");
         } else {
-            dbModeBadge.setText("● Mode Mémoire");
+            dbModeBadge.setText("● Non connecté");
             dbModeBadge.getStyleClass().add("badge-db-off");
         }
 
@@ -997,22 +966,11 @@ public final class DashboardController {
             kpiPatientsVal.setText(String.valueOf(week.patients().size()));
             kpiPatientsSub.setText(week.specialties().size() + " spécialités • " + week.equipment().size() + " équipements");
 
-            String friendlySource = meta.source();
-            if ("DemoInstanceFactory".equals(friendlySource)) {
-                friendlySource = "Démonstration";
-            } else if ("InstanceGenerator".equals(friendlySource)) {
-                friendlySource = "Générateur";
-            }
+            kpiDatasetVal.setText(dataService.getCurrentFitness() == null ? "À planifier" : dataService.getCurrentFitness().hardViolations() == 0 ? "Sans conflit" : dataService.getCurrentFitness().hardViolations() + " conflits");
+            kpiDatasetSub.setText(dataService.getLockedRequestIds().size() + " rendez-vous verrouillés");
 
-            kpiDatasetVal.setText(meta.profile());
-            kpiDatasetSub.setText(friendlySource + (meta.seed() != null ? " • graine " + meta.seed() : ""));
-
-            heroWeekBadge.setText("Sem. " + week.startsOn().format(SHORT_DATE_FMT));
-            heroPrimaryTitle.setText(week.hospital().name());
-            heroSubtitle.setText(week.hospital().code() + " • " + friendlySource);
-            heroStatRequests.setText(String.valueOf(totalReqs));
-            heroStatSeed.setText(meta.seed() == null ? "Démo" : String.valueOf(meta.seed()));
-            heroStatProfile.setText(meta.profile());
+            dataContextLabel.setText(week.hospital().name() + " · " + week.hospital().code() + " · semaine du " + week.startsOn()
+                    + (dataService.isPostgresConnected() ? " · données PostgreSQL" : " · aucune base connectée"));
         }
 
         refreshOverviewChart(week);
@@ -1069,35 +1027,16 @@ public final class DashboardController {
         weeklyActivityChart.getData().clear();
         if (week == null) return;
 
-        int[] totalByDay = new int[5];
-        int[] urgentByDay = new int[5];
-        ZoneId zone = week.hospital().timeZone();
-        LocalDate monday = week.startsOn();
-
-        for (HospitalWeek.Request r : week.requests()) {
-            if (!r.availability().isEmpty()) {
-                LocalDate d = LocalDateTime.ofInstant(r.availability().get(0).startsAt(), zone).toLocalDate();
-                long day = ChronoUnit.DAYS.between(monday, d);
-                if (day >= 0 && day < 5) {
-                    totalByDay[(int) day]++;
-                    if (r.urgency() != HospitalWeek.Urgency.ROUTINE) {
-                        urgentByDay[(int) day]++;
-                    }
-                }
-            }
+        var counts = dataService.confirmedAppointmentsByDay();
+        XYChart.Series<String,Number> series = new XYChart.Series<>();
+        series.setName("Rendez-vous confirmés");
+        for(int i=0;i<5;i++) {
+            var point = new XYChart.Data<String,Number>(DAY_NAMES[i],counts.get(i));
+            final int count=counts.get(i);
+            point.nodeProperty().addListener((o,old,node)->{if(node!=null)Tooltip.install(node,new Tooltip(count + " rendez-vous confirmés"));});
+            series.getData().add(point);
         }
-
-        XYChart.Series<String, Number> sTotal = new XYChart.Series<>();
-        sTotal.setName("Demandes par jour");
-        XYChart.Series<String, Number> sUrg = new XYChart.Series<>();
-        sUrg.setName("Urgentes & Prioritaires");
-
-        for (int i = 0; i < 5; i++) {
-            sTotal.getData().add(new XYChart.Data<>(DAY_NAMES[i], totalByDay[i]));
-            sUrg.getData().add(new XYChart.Data<>(DAY_NAMES[i], urgentByDay[i]));
-        }
-        weeklyActivityChart.getData().add(sTotal);
-        weeklyActivityChart.getData().add(sUrg);
+        weeklyActivityChart.getData().add(series);
     }
 
     // [NOTE] Remplit la carte "Demandes de Consultation" de la Vue d'ensemble avec les demandes réelles et leurs badges d'urgence.
@@ -1139,7 +1078,7 @@ public final class DashboardController {
             Region sp = new Region();
             HBox.setHgrow(sp, Priority.ALWAYS);
 
-            Label winLbl = new Label(winStr);
+            Label winLbl = new Label("Disponible : " + winStr);
             winLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #475569;");
 
             Label urgBadge = new Label(req.urgency().name());

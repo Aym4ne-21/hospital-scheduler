@@ -35,20 +35,12 @@ public final class CoreModelMapper {
         List<Doctor> doctors = new ArrayList<>();
         for (HospitalWeek.Doctor d : week.doctors()) {
             String specialty = selectedSpecialties.get(d.code());
-            if (specialty == null) {
-                if (d.specialtyCodes().size() != 1) {
-                    throw new IllegalArgumentException("Doctor " + d.code()
-                            + " needs exactly one specialty for the shared core, or an explicit specialty selection");
-                }
-                specialty = d.specialtyCodes().get(0);
-            }
-            if (!d.specialtyCodes().contains(specialty)) {
+            if (specialty != null && !d.specialtyCodes().contains(specialty))
                 throw new IllegalArgumentException("Selected specialty is not a qualification of " + d.code());
-            }
             List<HospitalWeek.Window> unavailable = new ArrayList<>();
             d.absences().forEach(a -> unavailable.add(a.window()));
             d.breaks().forEach(b -> unavailable.add(b.window()));
-            doctors.add(new Doctor(d.id(), d.displayName(), specialty,
+            doctors.add(Doctor.withSpecialties(d.id(), d.displayName(), specialty == null ? Set.copyOf(d.specialtyCodes()) : Set.of(specialty),
                     slots(d.availability(), week), slots(unavailable, week)));
         }
         List<Room> rooms = week.rooms().stream().map(r -> new Room(r.id(), r.name(), equipment(r.equipment()))).toList();
@@ -63,10 +55,6 @@ public final class CoreModelMapper {
             if (r.status() != HospitalWeek.RequestStatus.OPEN) continue;
             HospitalWeek.Patient patient = patientData.get(r.patientCode());
             if (patient == null) throw new IllegalArgumentException("Missing patient for request " + r.code());
-            if (!patient.preferences().isEmpty()) {
-                throw new IllegalArgumentException("Patient preferences for " + r.patientCode()
-                        + " cannot be represented by the current shared core");
-            }
             if (r.equipment().stream().anyMatch(e -> e.quantity() != 1)) {
                 throw new IllegalArgumentException("Equipment quantities above one on " + r.code()
                         + " cannot be represented by the shared core's equipment set");
@@ -76,10 +64,20 @@ public final class CoreModelMapper {
                 throw new IllegalArgumentException("Per-request room type on " + r.code()
                         + " cannot be represented when the shared core contains other room types");
             }
-            List<TimeSlot> availability = slots(r.availability(), week);
+            List<TimeSlot> availability = new ArrayList<>();
+            for (TimeSlot requestWindow : slots(r.availability(), week)) {
+                for (TimeSlot patientWindow : slots(patient.availability(), week)) {
+                    LocalDateTime from = requestWindow.getStart().isAfter(patientWindow.getStart()) ? requestWindow.getStart() : patientWindow.getStart();
+                    LocalDateTime to = requestWindow.getEnd().isBefore(patientWindow.getEnd()) ? requestWindow.getEnd() : patientWindow.getEnd();
+                    if (from.isBefore(to)) availability.add(new TimeSlot(from, to));
+                }
+            }
             if (availability.isEmpty()) throw new IllegalArgumentException("Request " + r.code() + " has no availability in this week");
             requests.add(new AppointmentRequest(r.id(), patients.get(r.patientCode()), r.specialtyCode(),
-                    r.durationMinutes(), urgencyValues.get(r.urgency()), availability, equipment(r.equipment())));
+                    r.durationMinutes(), urgencyValues.get(r.urgency()), availability, equipment(r.equipment()),
+                    patient.preferences().stream().map(p -> new AppointmentRequest.Preference(
+                            week.startsOn().plusDays(p.weekday().getValue() - 1L).atTime(p.startsAt()),
+                            week.startsOn().plusDays(p.weekday().getValue() - 1L).atTime(p.endsAt()), p.weight())).toList()));
         }
         return new OptimizationProblem(doctors, rooms, requests);
     }
