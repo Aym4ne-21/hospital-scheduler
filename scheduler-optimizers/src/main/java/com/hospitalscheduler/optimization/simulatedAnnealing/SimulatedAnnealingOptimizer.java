@@ -1,15 +1,8 @@
 package com.hospitalscheduler.optimization.simulatedAnnealing;
 
-import com.hospitalscheduler.model.Appointment;
-import com.hospitalscheduler.model.AppointmentRequest;
-import com.hospitalscheduler.model.Doctor;
-import com.hospitalscheduler.model.Room;
 import com.hospitalscheduler.model.Schedule;
-import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.FitnessBreakdown;
-import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.MoveDescriptor;
-import com.hospitalscheduler.optimization.OptimizationProblem;
 import com.hospitalscheduler.optimization.OptimizationRequest;
 import com.hospitalscheduler.optimization.OptimizationResult;
 import com.hospitalscheduler.optimization.OptimizationRunTracker;
@@ -17,20 +10,16 @@ import com.hospitalscheduler.optimization.OptimizationStatus;
 import com.hospitalscheduler.optimization.Optimizer;
 import com.hospitalscheduler.optimization.OptimizerRegistry;
 import com.hospitalscheduler.optimization.ProgressListener;
-import com.hospitalscheduler.optimization.RunControl;
 import com.hospitalscheduler.optimization.StoppingPolicy;
 import com.hospitalscheduler.optimization.common.EvaluatedSchedule;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 
-import java.time.Duration;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
-import java.util.Set;
 import java.util.UUID;
 
 /**

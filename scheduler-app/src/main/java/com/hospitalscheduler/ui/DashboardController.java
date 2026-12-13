@@ -1,7 +1,6 @@
 package com.hospitalscheduler.ui;
 
 import com.hospitalscheduler.optimization.*;
-import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.service.*;
@@ -20,7 +19,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**

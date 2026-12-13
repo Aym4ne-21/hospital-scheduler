@@ -4,7 +4,6 @@ import com.hospitalscheduler.repository.*;
 import com.hospitalscheduler.experiments.StatisticsCalculator;
 import java.time.Instant;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /** Offline session storage using the same experiment port as PostgreSQL. */
 public final class InMemoryExperimentRepository implements ExperimentRepository {

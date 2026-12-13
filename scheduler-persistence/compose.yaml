@@ -4,12 +4,12 @@ services:
   postgres:
     image: postgres:18.7-bookworm
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-project15_dev}
-      POSTGRES_USER: ${POSTGRES_USER:-project15}
+      POSTGRES_DB: ${POSTGRES_DB:-hospital_scheduler}
+      POSTGRES_USER: ${POSTGRES_USER:-scheduler}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env}
       # libpq variables used by the migration script inside the container.
-      PGDATABASE: ${POSTGRES_DB:-project15_dev}
-      PGUSER: ${POSTGRES_USER:-project15}
+      PGDATABASE: ${POSTGRES_DB:-hospital_scheduler}
+      PGUSER: ${POSTGRES_USER:-scheduler}
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env}
       PGHOST: 127.0.0.1
       PGPORT: "5432"

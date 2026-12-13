@@ -57,7 +57,7 @@ def prepare_assets(env, installers, benchmarks, output):
         writer.writerow(BENCHMARK_HEADER)
         writer.writerows(rows)
     shutil.copyfile('datasets/demo-6.json', output / 'demo-6.json')
-    shutil.copyfile('docs/ci-cd.md', output / 'INSTALLATION.md')
+    shutil.copyfile('README.md', output / 'INSTALLATION.md')
     files += [output / name for name in ('benchmark-results.csv', 'demo-6.json', 'INSTALLATION.md')]
     digests = {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in files}
     if len(digests) != len(files):

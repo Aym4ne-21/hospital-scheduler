@@ -79,7 +79,7 @@ Confirmation must eventually update reservations and schedule status atomically.
 V002 includes global doctor/room overlap exclusions. Confirmation transactions
 remain subsequent work. Seed data and experiment
 tables remain later work.
-See [setup](database-setup.md), [team decisions](decisions.md), and the
+See [database setup](../../README.md#local-database) and the
 [core contract](../../docs/contracts.md).
 
 
@@ -99,7 +99,7 @@ related collections are loaded in groups instead of one SELECT per doctor.
 
 `loadProblem` converts editing data into the existing shared core via
 `CoreModelMapper`. Absences/breaks combine into unavailable slots; OPEN requests
-are selected for optimization. See the [mapping rules](database-setup.md#shared-core-integration)
+are selected for optimization. See the [mapping implementation](../src/main/java/com/hospitalscheduler/persistence/CoreModelMapper.java)
 for specialty selection, urgency configuration and representability checks.
 
 

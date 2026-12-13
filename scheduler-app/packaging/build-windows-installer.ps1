@@ -58,5 +58,5 @@ if ($ResolvedType -ne "app-image") {
     [IO.File]::WriteAllText($installers[0].FullName + ".sha256", "$digest  $($installers[0].Name)" + [Environment]::NewLine)
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot "datasets/demo-6.json") -Destination $DestDir
-Copy-Item -LiteralPath (Join-Path $RepoRoot "docs/ci-cd.md") -Destination (Join-Path $DestDir "INSTALLATION.md")
+Copy-Item -LiteralPath (Join-Path $RepoRoot "README.md") -Destination (Join-Path $DestDir "INSTALLATION.md")
 Write-Host "Packaged $ResolvedType version $AppVersion in $DestDir. PostgreSQL remains external."

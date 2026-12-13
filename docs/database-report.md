@@ -1,6 +1,6 @@
-# Database report — one-page LaTeX section
+# Database and optimization algorithms — one-page LaTeX section
 
-The section below describes the actual implementation. Table names are exact; related tables are grouped to keep the report to one page. Copy the complete block into a `.tex` file, or copy its body into your report. It uses standard LaTeX packages and compact A4 formatting. A LaTeX compiler is not installed here, so the final page count should be checked in your report template.
+The section below describes the actual database, Branch and Bound, and Tabu Search implementations. Related tables and implementation references are grouped to keep the report compact. Copy the complete block into a `.tex` file, or copy its body into your report. It uses compact A4 formatting intended for one page. A LaTeX compiler is not installed here, so check the final page count in your report template.
 
 ```latex
 \documentclass[a4paper,10pt]{article}
@@ -15,59 +15,55 @@ The section below describes the actual implementation. Table names are exact; re
   aboveskip=3pt,belowskip=3pt,columns=fullflexible}
 \begin{document}
 \fontsize{9}{10.2}\selectfont
-\begin{center}\large\textbf{PostgreSQL Persistence and Data Integrity}\end{center}
+\begin{center}\large\textbf{Persistence, Branch and Bound, and Tabu Search}\end{center}
 
 \textbf{Purpose and architecture.}
-Hospital data and saved timetables must survive application restarts.
-The application uses PostgreSQL through JDBC. Business services depend on
+PostgreSQL stores hospital data and saved timetables across restarts.
+Business services depend on
 \texttt{HospitalRepository}, \texttt{ScheduleRepository} and
-\texttt{ExperimentRepository}; their JDBC implementations contain the SQL.
-This separates scheduling logic from database access. Separate connection
-profiles support local PostgreSQL and remote Supabase PostgreSQL, with SSL
-for the remote profile.
+\texttt{ExperimentRepository}; JDBC implementations contain the SQL.
+Separate connection profiles support local PostgreSQL and Supabase, with
+SSL for remote connections.
 
 \textbf{Main tables and relationships.}
-All tables below belong to the \texttt{hospital} schema. Primary and foreign
-keys link resources, requests, saved versions and experiment results.
+Tables in the \texttt{hospital} schema are linked through primary and foreign keys.
 
 {\fontsize{8.2}{9.2}\selectfont
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.35\linewidth} X@{}}
 \textbf{Tables} & \textbf{Stored information and links} \\\hline
 \texttt{hospital}, \texttt{department}, \texttt{specialty}
 & Hospital identity and time zone; departments belong to a hospital,
-and specialties belong to a department. \\
+specialties to a department. \\
 \texttt{doctor}, \texttt{doctor\_specialty}; \texttt{room}, \texttt{room\_type}, \texttt{equipment}, \texttt{room\_equipment}
-& Doctors and rooms belong to departments. Link tables record each
-doctor's qualifications and each room's equipment; room types classify rooms. \\
+& Department resources, doctor qualifications, room types and equipment.
+Link tables connect doctors to specialties and rooms to equipment. \\
 \texttt{patient}, \texttt{appointment\_request}
-& Patient identity and contact details; each request links a patient to
-a specialty, duration, urgency and any required room type. \\
+& Patient details; requests link patients to a specialty, duration,
+urgency and any required room type. \\
 \texttt{doctor\_availability}, \texttt{doctor\_absence}, \texttt{doctor\_break}; \texttt{patient\_availability}, \texttt{patient\_time\_preference}; \texttt{request\_availability}, \texttt{request\_equipment}
-& Working periods, days off and breaks; patient availability and preferred
-times; request-specific time windows and equipment requirements. \\
+& Doctor working periods, absences and breaks; patient availability and
+preferences; request-specific windows and equipment requirements. \\
 \texttt{schedule\_week}, \texttt{schedule}, \texttt{algorithm}
-& A hospital week has saved timetable versions. Each version records its
-algorithm, JSON parameters, seed, final fitness and candidate/confirmed/archived status. \\
+& Hospital weeks and timetable versions, with algorithm, JSON parameters,
+seed, final fitness and candidate/confirmed/archived status. \\
 \texttt{candidate\_assignment}, \texttt{confirmed\_appointment}
-& Each saved assignment links a schedule and request to a doctor, room,
-time interval and lock flag. Confirmed reservations reference exact saved assignments. \\
+& Saved assignments link schedules and requests to doctors, rooms,
+times and locks. Confirmed reservations reference exact saved assignments. \\
 \texttt{schedule\_execution}, \texttt{schedule\_fitness\_history}, \texttt{schedule\_fitness\_detail}
-& Execution time, iterations, evaluations and stop reason; recorded fitness
-samples and constraint-violation details, all linked to a saved schedule. \\
+& Execution times, counters and stop reason; fitness samples and
+violation details, linked to a saved schedule. \\
 \texttt{experiment}, \texttt{experiment\_instance}, \texttt{experiment\_run}
-& Comparison settings and generated input datasets. Each run links an
-experiment instance to a saved schedule execution and its results. \\
+& Comparison settings and generated datasets. Each run links an
+experiment instance to a saved schedule execution. \\
 \end{tabularx}}
 
 \textbf{Save, reload and confirm.}
-Intermediate timetables explored by an optimizer stay in memory.
-Saving stores its final best result as a candidate; loading restores that
-version's assignments, locks, fitness and history. Candidates may contain
-conflicts for review. Confirmation requires zero hard violations and
-atomically replaces the week's previous confirmed reservations, archiving
-the old version. A version check detects a competing confirmation.
-Transactions roll back failed writes; JDBC batch inserts save assignments
-and history efficiently. Repository operations include:
+Intermediate search timetables stay in memory. Saving stores the final best
+result as a candidate; loading restores its assignments, locks, fitness and
+history. Candidates may contain conflicts. Confirmation requires zero hard
+violations and atomically replaces the week's reservations, archiving the
+previous version. A version check detects competing confirmations.
+Transactions roll back failures; batch inserts save assignments and history.
 \begin{lstlisting}[language=Java]
 ScheduleSnapshot.StoredResult saveResult(ScheduleSnapshot.RunMetadata metadata,
     OptimizationResult result, Set<Long> lockedRequestIds);
@@ -76,11 +72,10 @@ Optional<ScheduleSnapshot.StoredResult> loadResult(
 \end{lstlisting}
 
 \textbf{Integrity and comparison history.}
-Java validation gives immediate feedback and checks scheduling rules.
-PostgreSQL additionally rejects overlapping confirmed reservations,
-including competing writes. The \texttt{btree\_gist} extension supports
-resource equality in GiST exclusion constraints; \texttt{\&\&} tests range
-overlap. Half-open intervals permit adjacent appointments.
+Java checks scheduling rules and gives immediate feedback. PostgreSQL
+also rejects overlapping confirmed reservations. With \texttt{btree\_gist},
+GiST constraints combine resource equality with range overlap
+(\texttt{\&\&}); half-open intervals allow adjacent appointments.
 \begin{lstlisting}[language=SQL]
 occupied_at tstzrange GENERATED ALWAYS AS
   (tstzrange(starts_at, ends_at, '[)')) STORED,
@@ -89,22 +84,43 @@ CONSTRAINT confirmed_doctor_no_overlap
 CONSTRAINT confirmed_room_no_overlap
   EXCLUDE USING gist (room_id WITH =, occupied_at WITH &&)
 \end{lstlisting}
-Experiment runs retain their seeds, configurations and fitness histories
-for later comparison. SQL aggregates provide saved-run counts, means and
-standard deviations; saved samples redraw past convergence curves.
-Experiments do not confirm hospital appointments.
+Experiments retain seeds, settings and fitness histories. SQL aggregates
+provide counts, means and standard deviations; saved samples redraw curves.
+These runs do not confirm hospital appointments.
+
+\textbf{Branch and Bound.}
+This exact method builds a timetable one request at a time, exploring valid
+doctor, room and start-time choices on the 15-minute grid. It rejects
+overlaps and prunes branches whose lower-bound cost cannot improve the best
+feasible result. Locked appointments keep their assignments. A completed
+search can certify the optimum on this grid; an interrupted search returns
+the best result found without that guarantee. The application limits its
+use to small instances of up to 15 requests because the search grows quickly.
+
+\textbf{Tabu Search.}
+Starting from the current timetable, this method considers moving or
+swapping appointments and changing their doctor or room. It chooses the
+best allowed neighbor, even when temporarily worse, while retaining the
+best timetable found. A tabu list blocks reversing recent moves for a
+configurable number of iterations to discourage cycles. Aspiration allows
+a tabu move if it improves the best result; diversification explores other
+moves after stagnation. Locks are preserved. It stops at the configured
+limits and provides no proof of optimality. Both algorithms share the
+\texttt{Optimizer} interface and fitness evaluator; their saved results
+use the same repository and schedule tables.
 
 \textbf{Implementation files.}
-\texttt{scheduler-persistence/src/main/resources/db/migration/} contains
-\texttt{V001\_\_hospital.sql}, \texttt{V002\_\_schedules.sql} and
-\texttt{V003\_\_experiments.sql}. Repository interfaces are in
-\texttt{scheduler-core/.../repository/}; SQL implementations are
+Schema: \texttt{V001\_\_hospital.sql}, \texttt{V002\_\_schedules.sql},
+\texttt{V003\_\_experiments.sql} under \texttt{scheduler-persistence/.../db/migration/}.
+SQL:
 \texttt{HospitalRepositoryJdbc.java}, \texttt{ScheduleRepositoryJdbc.java}
-and \texttt{ExperimentRepositoryJdbc.java} in
-\texttt{scheduler-persistence/.../persistence/}.
-\texttt{CoreModelMapper.java} maps stored assignments to the scheduling model.
-\texttt{HospitalDataService.java} coordinates save/load/confirm;
-\texttt{DatabaseConfig.java} and \texttt{DatabaseProfiles.java} configure connections.
+and \texttt{ExperimentRepositoryJdbc.java}.
+Integration: \texttt{CoreModelMapper.java}, \texttt{HospitalDataService.java},
+\texttt{DatabaseConfig.java}, \texttt{DatabaseProfiles.java}.
+Algorithms: \texttt{BranchAndBoundOptimizer.java} in
+\texttt{optimization/branchandbound/}; \texttt{TabuSearchOptimizer.java},
+\texttt{TabuList.java} and \texttt{TabuSearchConfig.java} in
+\texttt{optimization/tabu/}, under \texttt{scheduler-optimizers}.
 \end{document}
 ```
 
@@ -115,3 +131,5 @@ Source locations (`...` in the report abbreviates `src/main/java/com/hospitalsch
 - JDBC: [HospitalRepositoryJdbc](../scheduler-persistence/src/main/java/com/hospitalscheduler/persistence/HospitalRepositoryJdbc.java), [ScheduleRepositoryJdbc](../scheduler-persistence/src/main/java/com/hospitalscheduler/persistence/ScheduleRepositoryJdbc.java), [ExperimentRepositoryJdbc](../scheduler-persistence/src/main/java/com/hospitalscheduler/persistence/ExperimentRepositoryJdbc.java), [CoreModelMapper](../scheduler-persistence/src/main/java/com/hospitalscheduler/persistence/CoreModelMapper.java).
 - Application: [HospitalDataService](../scheduler-app/src/main/java/com/hospitalscheduler/service/HospitalDataService.java), [DatabaseConfig](../scheduler-app/src/main/java/com/hospitalscheduler/service/DatabaseConfig.java), [DatabaseProfiles](../scheduler-app/src/main/java/com/hospitalscheduler/service/DatabaseProfiles.java).
 - Database tests: [ScheduleRepositoryJdbcIT](../scheduler-persistence/src/test/java/com/hospitalscheduler/persistence/ScheduleRepositoryJdbcIT.java), [ExperimentRepositoryJdbcIT](../scheduler-persistence/src/test/java/com/hospitalscheduler/persistence/ExperimentRepositoryJdbcIT.java), [RealisticDatabaseAcceptance](../scheduler-app/src/test/java/com/hospitalscheduler/service/RealisticDatabaseAcceptance.java).
+- Branch and Bound: [BranchAndBoundOptimizer](../scheduler-optimizers/src/main/java/com/hospitalscheduler/optimization/branchandbound/BranchAndBoundOptimizer.java), [AssignmentDomains](../scheduler-optimizers/src/main/java/com/hospitalscheduler/optimization/branchandbound/AssignmentDomains.java).
+- Tabu Search: [TabuSearchOptimizer](../scheduler-optimizers/src/main/java/com/hospitalscheduler/optimization/tabu/TabuSearchOptimizer.java), [TabuList](../scheduler-optimizers/src/main/java/com/hospitalscheduler/optimization/tabu/TabuList.java), [TabuSearchConfig](../scheduler-optimizers/src/main/java/com/hospitalscheduler/optimization/tabu/TabuSearchConfig.java).
