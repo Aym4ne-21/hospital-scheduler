@@ -35,7 +35,7 @@ public final class PatientSlipPrinter {
 
         String hospName = (hospital != null) ? hospital.name() : "Hospital Scheduler";
         Label header = new Label(hospName);
-        header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #0B63F6;");
+        header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #0F766E;");
 
         Label sub = new Label("FICHE DE CONVOCATION — RENDEZ-VOUS PATIENT");
         sub.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #475569;");

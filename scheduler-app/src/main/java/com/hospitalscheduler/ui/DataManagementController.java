@@ -208,7 +208,7 @@ public final class DataManagementController {
         );
 
         generatorTraceLabel.setWrapText(true);
-        generatorTraceLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 6 12; -fx-background-radius: 8px; -fx-font-weight: bold;");
+        generatorTraceLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #334155; -fx-background-color: #F8FAFC; -fx-border-color: #E2E8F0; -fx-border-radius: 5px; -fx-padding: 6 10; -fx-background-radius: 5px;");
         card.getChildren().addAll(genTitle, row, generatorTraceLabel);
         return card;
     }

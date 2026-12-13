@@ -327,24 +327,24 @@ public final class WeekCalendarCanvas extends Canvas {
         double dayColWidth = getDayColumnWidth();
         int totalHours = END_HOUR - START_HOUR;
 
-        // 2. En-tête bleu clair + barre d'accent
-        gc.setFill(Color.web("#EFF6FF"));
-        gc.fillRoundRect(0, 0, w, HEADER_HEIGHT, 8, 8);
-        gc.setFill(Color.web("#0B63F6"));
-        gc.fillRect(0, HEADER_HEIGHT - 2.5, w, 2.5);
+        // 2. En-tête sobre gris clair + séparateur fin
+        gc.setFill(Color.web("#F8FAFC"));
+        gc.fillRect(0, 0, w, HEADER_HEIGHT);
+        gc.setFill(Color.web("#CBD5E1"));
+        gc.fillRect(0, HEADER_HEIGHT - 1.5, w, 1.5);
 
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 12));
         gc.setFill(Color.web("#64748B"));
         gc.fillText("Horaire", 14, 27);
 
-        gc.setFill(Color.web("#0B63F6"));
+        gc.setFill(Color.web("#334155"));
         for (int day = 0; day < DAYS_COUNT; day++) {
             double x = dayToX(day);
             LocalDate date = weekStartMonday.plusDays(day);
             String label = DAY_LABELS[day] + " " + date.format(DATE_FMT);
             gc.fillText(label, x + dayColWidth / 2.0 - 32, 27);
 
-            gc.setStroke(Color.web("#DBEAFE"));
+            gc.setStroke(Color.web("#E2E8F0"));
             gc.setLineWidth(1.0);
             gc.strokeLine(x, 6, x, HEADER_HEIGHT - 6);
         }
@@ -446,15 +446,15 @@ public final class WeekCalendarCanvas extends Canvas {
         double h = Math.max(22.0, (appt.getRequest().getDurationMinutes() / 60.0) * HOUR_HEIGHT - 2.0);
 
         gc.save();
-        gc.setFill(Color.web("#0B63F6", 0.18));
-        gc.fillRoundRect(x, y, w, h, 8, 8);
-        gc.setStroke(Color.web("#0B63F6"));
-        gc.setLineWidth(2.2);
+        gc.setFill(Color.web("#0F766E", 0.14));
+        gc.fillRoundRect(x, y, w, h, 6, 6);
+        gc.setStroke(Color.web("#0F766E"));
+        gc.setLineWidth(2.0);
         gc.setLineDashes(6, 4);
-        gc.strokeRoundRect(x, y, w, h, 8, 8);
+        gc.strokeRoundRect(x, y, w, h, 6, 6);
         gc.setLineDashes(0);
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 11));
-        gc.setFill(Color.web("#0B63F6"));
+        gc.setFill(Color.web("#0F766E"));
         gc.fillText("Déposer à " + targetStart.format(TIME_FMT) + " — " + appt.getRequest().getPatient().getName(), x + 8, y + 16);
         gc.restore();
     }
@@ -525,7 +525,7 @@ public final class WeekCalendarCanvas extends Canvas {
         gc.fillText(truncate(appt.getRequest().getPatient().getName(), 24), tx, cy + 22);
 
         gc.setFont(Font.font("Segoe UI", FontWeight.SEMI_BOLD, 11));
-        gc.setFill(Color.web("#0B63F6"));
+        gc.setFill(Color.web("#0F766E"));
         String timeLine = slot.getStart().format(TIME_FMT) + " – " + slot.getEnd().format(TIME_FMT)
                 + "  (" + appt.getRequest().getDurationMinutes() + " min)";
         gc.fillText(timeLine, tx, cy + 40);
