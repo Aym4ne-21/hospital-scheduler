@@ -95,24 +95,24 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
             int reheatStagnationThreshold,
             double reheatFactor,
             int maxReheats) {
-        this.coolingSchedule = Objects.requireNonNull(coolingSchedule, "CoolingSchedule est obligatoire.");
+        this.coolingSchedule = Objects.requireNonNull(coolingSchedule, "Cooling schedule is required.");
         if (!Double.isFinite(hardPenaltyWeight) || hardPenaltyWeight <= 0.0) {
-            throw new IllegalArgumentException("La pénalité des violations dures doit être strictement positive.");
+            throw new IllegalArgumentException("Hard-constraint penalty must be greater than zero.");
         }
         if (!Double.isFinite(targetInitialAcceptance) || targetInitialAcceptance <= 0.0 || targetInitialAcceptance >= 1.0) {
-            throw new IllegalArgumentException("Le taux d'acceptation cible p0 doit être dans (0, 1).");
+            throw new IllegalArgumentException("Target acceptance rate must be in (0, 1).");
         }
         if (calibrationSamples < 0) {
-            throw new IllegalArgumentException("Le nombre d'échantillons de calibration ne peut pas être négatif.");
+            throw new IllegalArgumentException("Calibration sample count cannot be negative.");
         }
         if (reheatStagnationThreshold <= 0) {
-            throw new IllegalArgumentException("Le seuil de stagnation pour réchauffage doit être > 0.");
+            throw new IllegalArgumentException("Reheating stagnation threshold must be greater than zero.");
         }
         if (!Double.isFinite(reheatFactor) || reheatFactor <= 1.0) {
-            throw new IllegalArgumentException("Le facteur de réchauffage doit être strictement supérieur à 1.");
+            throw new IllegalArgumentException("Reheating factor must be greater than 1.");
         }
         if (maxReheats < 0) {
-            throw new IllegalArgumentException("Le nombre maximal de réchauffages ne peut pas être négatif.");
+            throw new IllegalArgumentException("Maximum reheating count cannot be negative.");
         }
         this.hardPenaltyWeight = hardPenaltyWeight;
         this.autoCalibrateT0 = autoCalibrateT0;
@@ -190,7 +190,7 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
     // [NOTE] Probabilité de Metropolis : 1.0 si Delta <= 0, sinon exp(-Delta / T).
     public static double acceptanceProbability(double delta, double temperature) {
         if (!Double.isFinite(temperature) || temperature <= 0.0) {
-            throw new IllegalArgumentException("La température T doit être strictement positive.");
+            throw new IllegalArgumentException("Temperature must be greater than zero.");
         }
         if (delta <= 0.0) {
             return 1.0;
@@ -215,10 +215,10 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
         if (!Double.isFinite(targetAcceptanceProbability)
                 || targetAcceptanceProbability <= 0.0
                 || targetAcceptanceProbability >= 1.0) {
-            throw new IllegalArgumentException("p0 doit être strictement compris entre 0 et 1.");
+            throw new IllegalArgumentException("Initial acceptance probability must be strictly between 0 and 1.");
         }
         if (!Double.isFinite(fallbackTemperature) || fallbackTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température de repli doit être strictement positive.");
+            throw new IllegalArgumentException("Fallback temperature must be greater than zero.");
         }
         if (sampleDeltas == null || sampleDeltas.isEmpty()) {
             return fallbackTemperature;
@@ -242,13 +242,13 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
     // [NOTE] Applique un réchauffage multiplicatif borné à maxTemperature (E20).
     public static double applyReheat(double currentTemperature, double factor, double maxTemperature) {
         if (!Double.isFinite(currentTemperature) || currentTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température courante doit être strictement positive.");
+            throw new IllegalArgumentException("Current temperature must be greater than zero.");
         }
         if (!Double.isFinite(factor) || factor <= 1.0) {
-            throw new IllegalArgumentException("Le facteur de réchauffage doit être > 1.");
+            throw new IllegalArgumentException("Reheating factor must be greater than 1.");
         }
         if (!Double.isFinite(maxTemperature) || maxTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température maximale doit être > 0.");
+            throw new IllegalArgumentException("Maximum temperature must be greater than zero.");
         }
         double heated = currentTemperature * factor;
         return Math.min(heated, maxTemperature);

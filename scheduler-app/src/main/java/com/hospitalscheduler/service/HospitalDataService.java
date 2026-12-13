@@ -86,11 +86,11 @@ public final class HospitalDataService {
     private boolean injectedData;
     public boolean isReady() { return postgresConnected || injectedData; }
     private void requireReady() {
-        if (!isReady()) throw new IllegalStateException("Connectez une base PostgreSQL avant de charger, modifier ou sauvegarder des données.");
+        if (!isReady()) throw new IllegalStateException("Connect to PostgreSQL before loading, editing or saving data.");
     }
 
     private static HospitalWeek emptyWeek(String code, LocalDate monday) {
-        return new HospitalWeek(new Hospital(1,code,"Centre hospitalier",java.time.ZoneId.of("Africa/Casablanca")),monday,
+        return new HospitalWeek(new Hospital(1,code,"Hospital",java.time.ZoneId.of("Africa/Casablanca")),monday,
                 List.of(),List.of(),List.of(),List.of(),List.of(),List.of(),List.of(),List.of());
     }
     private DataSource activeDataSource;
@@ -189,7 +189,7 @@ public final class HospitalDataService {
     public OptimizationService.PreparedSchedule prepareCurrentWeekForRun() {
         requireReady();
         if (currentWeek == null) {
-            throw new IllegalStateException("Aucune semaine chargée à optimiser.");
+            throw new IllegalStateException("Load a hospital week before running an algorithm.");
         }
         return optimizationService.prepareCurrent(currentWeek, currentSchedule, lockedRequestIds);
     }
@@ -250,7 +250,7 @@ public final class HospitalDataService {
             long randomSeed) {
 
         if (currentResult == null) {
-            throw new IllegalStateException("Aucun résultat d'optimisation à sauvegarder.");
+            throw new IllegalStateException("No optimization result to save.");
         }
         boolean hasUnsavedEntities = (currentWeek.hospital().id() == 0);
         if (!hasUnsavedEntities) {
@@ -301,8 +301,8 @@ public final class HospitalDataService {
 
     public ScheduleSnapshot.StoredResult saveCompletedRun(String code) {
         requireReady();
-        if (optimizing) throw new IllegalStateException("Attendez la fin de l'exécution avant de sauvegarder.");
-        if (currentResult == null) throw new IllegalStateException("Aucun planning à sauvegarder.");
+        if (optimizing) throw new IllegalStateException("Wait for the run to finish before saving.");
+        if (currentResult == null) throw new IllegalStateException("No timetable to save.");
         persistWeekPreservingResult();
         ScheduleSnapshot.RunMetadata metadata;
         if (completedRun != null) {
@@ -330,7 +330,7 @@ public final class HospitalDataService {
         var expectedCodes = before.requests().stream().filter(r -> r.status() == RequestStatus.OPEN).map(Request::code).collect(java.util.stream.Collectors.toSet());
         var storedCodes = stored.requests().stream().filter(r -> r.status() == RequestStatus.OPEN).map(Request::code).collect(java.util.stream.Collectors.toSet());
         if (!expectedCodes.equals(storedCodes)) throw new IllegalStateException(
-                "La base contient d'autres demandes. Rechargez la semaine et relancez le calcul avant de sauvegarder le planning.");
+                "The database contains different requests. Reload the week and run optimization again before saving.");
         var problem = HospitalWeekMapper.toOptimizationProblem(stored);
         Map<Long, Long> requestIds = new HashMap<>();
         Map<Long, Long> doctorIds = new HashMap<>();
@@ -363,7 +363,7 @@ public final class HospitalDataService {
 
     public ScheduleSnapshot.Stored confirmCurrentCandidate() {
         if (currentResult == null || new DefaultFitnessEvaluator().evaluate(currentProblem, currentSchedule).hardViolations() != 0)
-            throw new IllegalStateException("Corrigez les conflits avant de confirmer.");
+            throw new IllegalStateException("Resolve scheduling conflicts before confirming.");
         long expected = scheduleRepository.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn()).stream()
                 .filter(s -> s.status() == ScheduleSnapshot.Status.CONFIRMED).mapToLong(ScheduleSnapshot.Stored::id).findFirst().orElse(0);
         var saved = saveCompletedRun("CONF-" + UUID.randomUUID());
@@ -380,41 +380,31 @@ public final class HospitalDataService {
     // [NOTE] Recharge un planning candidat sauvegardé et son historique pour l'afficher dans le calendrier et les graphiques.
     public void loadSavedSchedule(ScheduleSnapshot.Stored stored) {
         Objects.requireNonNull(stored);
-        Optional<ScheduleSnapshot.StoredResult> loadedResult =
-                scheduleRepository.loadResult(stored.snapshot().code(), currentProblem);
-        if (loadedResult.isPresent()) {
-            ScheduleSnapshot.StoredResult sr = loadedResult.get();
-            lockedRequestIds.clear();
-            lockedRequestIds.addAll(sr.lockedRequestIds());
-            setCurrentResult(sr.result());
-            var snap = sr.stored().snapshot();
-            completedRun = new OptimizationService.CompletedRun(new OptimizationService.PreparedSchedule(
-                    currentWeek, currentProblem, currentSchedule, lockedRequestIds),
-                    new ScheduleSnapshot.RunMetadata(snap.code(), snap.hospitalCode(), snap.startsOn(), snap.algorithm(), snap.parametersJson(), snap.randomSeed()), sr.result());
-        } else {
-            Schedule reconstructed = HospitalWeekMapper.fromScheduleSnapshot(stored, currentWeek, currentProblem);
-            lockedRequestIds.clear();
-            for (ScheduleSnapshot.Assignment a : stored.snapshot().assignments()) {
-                if (a.locked()) lockedRequestIds.add(a.requestId());
-            }
-            FitnessBreakdown fit = stored.snapshot().finalFitness() != null
-                    ? stored.snapshot().finalFitness()
-                    : new FitnessBreakdown(0, 0.0);
-            OptimizationStatus optStatus = (fit.hardViolations() == 0)
-                    ? OptimizationStatus.FEASIBLE
-                    : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
-            setCurrentResult(new OptimizationResult(
-                    reconstructed, fit, stored.snapshot().history(),
-                    optStatus, StoppingPolicy.StopReason.COMPLETED,
-                    0, 0L, Duration.ZERO, Duration.ZERO));
-        }
+        if (optimizing) throw new IllegalStateException("Stop the active run before loading a saved schedule.");
+        var snapshot = stored.snapshot();
+        if (!snapshot.hospitalCode().equals(currentWeek.hospital().code()) || !snapshot.startsOn().equals(currentWeek.startsOn()))
+            throw new IllegalArgumentException("This schedule belongs to another hospital or week.");
+        var saved = scheduleRepository.loadResult(snapshot.code(), currentProblem)
+                .orElseThrow(() -> new IllegalArgumentException("Saved schedule no longer exists. Reload the week."));
+        var actual = saved.stored().snapshot();
+        lockedRequestIds.clear();
+        lockedRequestIds.addAll(saved.lockedRequestIds());
+        currentResult = saved.result();
+        currentSchedule = currentResult.bestSchedule();
+        currentFitness = currentResult.bestFitness();
+        completedRun = new OptimizationService.CompletedRun(new OptimizationService.PreparedSchedule(
+                currentWeek, currentProblem, currentSchedule, lockedRequestIds),
+                new ScheduleSnapshot.RunMetadata(actual.code(), actual.hospitalCode(), actual.startsOn(), actual.algorithm(),
+                        actual.parametersJson(), actual.randomSeed()), currentResult);
+        // Listeners must see the loaded timetable, locks and provenance together.
+        notifyStateChanged();
     }
 
     // [NOTE] Met à jour la liste des versions candidates sauvegardées pour la semaine active.
     public void refreshSavedSchedules() {
         if (postgresConnected && activeDataSource != null) {
             try { confirmedCounts = ConfirmedActivity.load(activeDataSource,currentWeek); }
-            catch (SQLException e) { throw new IllegalStateException("Impossible de lire les rendez-vous confirmés",e); }
+            catch (SQLException e) { throw new IllegalStateException("Could not read confirmed appointments",e); }
         }
         if (currentWeek == null) {
             savedSchedules.clear();
@@ -449,7 +439,7 @@ public final class HospitalDataService {
     // [NOTE] Génère une nouvelle semaine reproductible (taille 0..150, graine, profil) et conserve le témoin uniquement pour contrôle.
     public void generateInstance(int size, long seed, InstanceGenerator.Profile profile) {
         if (size < 0) {
-            throw new IllegalArgumentException("La taille de l'instance ne peut pas être négative.");
+            throw new IllegalArgumentException("Request count cannot be negative.");
         }
         InstanceGenerator.Profile effectiveProfile = profile != null ? profile : InstanceGenerator.Profile.FAISABLE;
         InstanceGenerator gen = new InstanceGenerator(size, seed, effectiveProfile);
@@ -515,7 +505,7 @@ public final class HospitalDataService {
             Window availabilityWindow) {
 
         if (patientName == null || patientName.trim().length() < 2) {
-            throw new IllegalArgumentException("Le nom du patient est obligatoire (au moins 2 caractères).");
+            throw new IllegalArgumentException("Patient name is required (at least 2 characters).");
         }
         boolean specialtyExists = false;
         if (specialtyCode != null) {
@@ -527,29 +517,29 @@ public final class HospitalDataService {
             }
         }
         if (!specialtyExists) {
-            throw new IllegalArgumentException("Spécialité inconnue ou non sélectionnée : " + specialtyCode);
+            throw new IllegalArgumentException("Unknown or missing specialty: " + specialtyCode);
         }
         if (durationMinutes < 15 || durationMinutes > 1440 || durationMinutes % 15 != 0) {
             throw new IllegalArgumentException(
-                    "Durée invalide (" + durationMinutes + " min) : doit être un multiple de 15 minutes entre 15 et 1440 min.");
+                    "Invalid duration (" + durationMinutes + " min): use a multiple of 15 between 15 and 1440 minutes.");
         }
         if (availabilityWindow == null) {
-            throw new IllegalArgumentException("Une fenêtre de disponibilité patient est obligatoire.");
+            throw new IllegalArgumentException("Patient availability is required.");
         }
         if (availabilityWindow.startsAt().isBefore(currentWeek.start())
                 || availabilityWindow.endsAt().isAfter(currentWeek.end())) {
-            throw new IllegalArgumentException("La fenêtre de disponibilité doit se situer dans la semaine sélectionnée.");
+            throw new IllegalArgumentException("Patient availability must fall within the selected week.");
         }
         LocalDateTime startLocal = LocalDateTime.ofInstant(availabilityWindow.startsAt(), currentWeek.hospital().timeZone());
         LocalDateTime endLocal = LocalDateTime.ofInstant(availabilityWindow.endsAt(), currentWeek.hospital().timeZone());
         if (startLocal.getMinute() % 15 != 0 || endLocal.getMinute() % 15 != 0
                 || startLocal.getSecond() != 0 || endLocal.getSecond() != 0) {
-            throw new IllegalArgumentException("Les bornes de la fenêtre doivent être alignées sur la grille de 15 minutes.");
+            throw new IllegalArgumentException("Availability must start and end on the 15-minute grid.");
         }
         long windowMinutes = Duration.between(availabilityWindow.startsAt(), availabilityWindow.endsAt()).toMinutes();
         if (windowMinutes < durationMinutes) {
             throw new IllegalArgumentException(
-                    "Fenêtre trop courte (" + windowMinutes + " min) pour une consultation de " + durationMinutes + " min.");
+                    "Availability too short (" + windowMinutes + " min) for an appointment lasting " + durationMinutes + " min.");
         }
     }
 
@@ -646,7 +636,7 @@ public final class HospitalDataService {
             Window availabilityWindow,
             String requiredEquipmentCode, List<Preference> preferences) {
 
-        Objects.requireNonNull(requestCode, "Le code de la demande à modifier est requis.");
+        Objects.requireNonNull(requestCode, "The request code is required for editing.");
         validateRequestData(patientName, specialtyCode, durationMinutes, availabilityWindow);
 
         Request existingReq = null;
@@ -657,7 +647,7 @@ public final class HospitalDataService {
             }
         }
         if (existingReq == null) {
-            throw new IllegalArgumentException("Demande introuvable : " + requestCode);
+            throw new IllegalArgumentException("Request not found: " + requestCode);
         }
 
         List<Window> newWindows = List.of(availabilityWindow);
@@ -740,10 +730,10 @@ public final class HospitalDataService {
     // [NOTE] Crée ou met à jour un département dans la semaine active puis recharge les IDs.
     public void saveDepartment(String code, String name) {
         if (code == null || code.trim().isEmpty()) {
-            throw new IllegalArgumentException("Le code du département est obligatoire.");
+            throw new IllegalArgumentException("Department code is required.");
         }
         if (name == null || name.trim().length() < 2) {
-            throw new IllegalArgumentException("Le nom du département est obligatoire (au moins 2 caractères).");
+            throw new IllegalArgumentException("Department name is required (at least 2 characters).");
         }
         String cleanCode = code.trim().toUpperCase();
         String cleanName = name.trim();
@@ -780,17 +770,17 @@ public final class HospitalDataService {
         if (code == null || code.isBlank()) return;
         for (Specialty s : currentWeek.specialties()) {
             if (code.equals(s.departmentCode())) {
-                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la spécialité " + s.code() + ".");
+                throw new IllegalArgumentException("Cannot delete " + code + ": used by specialty " + s.code() + ".");
             }
         }
         for (Doctor d : currentWeek.doctors()) {
             if (code.equals(d.departmentCode())) {
-                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par le médecin " + d.displayName() + ".");
+                throw new IllegalArgumentException("Cannot delete " + code + ": used by doctor " + d.displayName() + ".");
             }
         }
         for (Room r : currentWeek.rooms()) {
             if (code.equals(r.departmentCode())) {
-                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la salle " + r.name() + ".");
+                throw new IllegalArgumentException("Cannot delete " + code + ": used by room " + r.name() + ".");
             }
         }
         List<Department> updatedDepts = new ArrayList<>(currentWeek.departments());
@@ -823,23 +813,23 @@ public final class HospitalDataService {
             List<Integer> daysOffIndices) {
 
         if (code == null || code.trim().isEmpty()) {
-            throw new IllegalArgumentException("Le code du médecin est obligatoire (ex : DOC-05).");
+            throw new IllegalArgumentException("Doctor code is required (e.g. DOC-05).");
         }
         if (displayName == null || displayName.trim().length() < 2) {
-            throw new IllegalArgumentException("Le nom du médecin est obligatoire.");
+            throw new IllegalArgumentException("Doctor name is required.");
         }
         if (departmentCode == null || departmentCode.isBlank()) {
-            throw new IllegalArgumentException("Le département du médecin est obligatoire.");
+            throw new IllegalArgumentException("Doctor department is required.");
         }
         if (specialtyCodes == null || specialtyCodes.isEmpty()) {
-            throw new IllegalArgumentException("Sélectionnez au moins une spécialité pour ce médecin.");
+            throw new IllegalArgumentException("Select at least one specialty for this doctor.");
         }
         if (workStartHour < 0 || workEndHour > 24 || workStartHour >= workEndHour) {
-            throw new IllegalArgumentException("Horaires de travail invalides : l'heure de début doit précéder l'heure de fin.");
+            throw new IllegalArgumentException("Working hours must start before they end.");
         }
         if (breakStartHour != null && breakEndHour != null
                 && (breakStartHour >= breakEndHour || breakStartHour < workStartHour || breakEndHour > workEndHour)) {
-            throw new IllegalArgumentException("La pause doit être comprise dans les horaires de travail.");
+            throw new IllegalArgumentException("The break must fall within working hours.");
         }
 
         String cleanCode = code.trim().toUpperCase();
@@ -862,7 +852,7 @@ public final class HospitalDataService {
         for (int dayIdx = 0; dayIdx < 5; dayIdx++) {
             Window dayWin = DemoInstanceFactory.windowOf(monday, dayIdx, workStartHour, 0, workEndHour, 0, zone);
             if (offSet.contains(dayIdx)) {
-                absences.add(new Absence(dayWin, "Jour de repos / Absence"));
+                absences.add(new Absence(dayWin, "Day off / absence"));
             } else {
                 availability.add(dayWin);
                 if (breakStartHour != null && breakEndHour != null) {
@@ -931,16 +921,16 @@ public final class HospitalDataService {
             List<EquipmentQuantity> equipmentList) {
 
         if (code == null || code.trim().isEmpty()) {
-            throw new IllegalArgumentException("Le code de la salle est obligatoire (ex : ROOM-202).");
+            throw new IllegalArgumentException("Room code is required (e.g. ROOM-202).");
         }
         if (name == null || name.trim().length() < 2) {
-            throw new IllegalArgumentException("Le nom de la salle est obligatoire.");
+            throw new IllegalArgumentException("Room name is required.");
         }
         if (departmentCode == null || departmentCode.isBlank()) {
-            throw new IllegalArgumentException("Le département de la salle est obligatoire.");
+            throw new IllegalArgumentException("Room department is required.");
         }
         if (roomTypeCode == null || roomTypeCode.isBlank()) {
-            throw new IllegalArgumentException("Le type de salle est obligatoire.");
+            throw new IllegalArgumentException("Room type is required.");
         }
 
         String cleanCode = code.trim().toUpperCase();
@@ -1081,10 +1071,10 @@ public final class HospitalDataService {
     public MoveOutcome moveAppointment(long requestId, LocalDateTime newStart, FitnessEvaluator evaluator) {
         Objects.requireNonNull(newStart, "newStart");
         if (lockedRequestIds.contains(requestId)) {
-            throw new IllegalStateException("Ce rendez-vous est verrouillé : déverrouillez-le avant de le déplacer.");
+            throw new IllegalStateException("This appointment is locked. Unlock it before moving it.");
         }
         if (currentProblem == null || currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
-            throw new IllegalStateException("Aucun planning actif à modifier.");
+            throw new IllegalStateException("No active timetable to edit.");
         }
         FitnessEvaluator eval = (evaluator != null) ? evaluator : new DefaultFitnessEvaluator();
         FitnessBreakdown before = eval.evaluate(currentProblem, currentSchedule);
@@ -1117,6 +1107,7 @@ public final class HospitalDataService {
                 ? OptimizationStatus.FEASIBLE
                 : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
 
+        this.completedRun = null;
         this.currentSchedule = updatedSchedule;
         this.currentFitness = after;
         this.currentResult = new OptimizationResult(
@@ -1151,10 +1142,10 @@ public final class HospitalDataService {
         Objects.requireNonNull(doctorCode, "doctorCode");
         Objects.requireNonNull(optimizer, "optimizer");
         if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
-            throw new IllegalStateException("Générez d'abord un planning avant de simuler une absence médecin.");
+            throw new IllegalStateException("Generate a timetable before rescheduling a doctor absence.");
         }
         if (dayIndex < 0 || dayIndex > 4) {
-            throw new IllegalArgumentException("Le jour d'absence doit être compris entre 0 (Lundi) et 4 (Vendredi).");
+            throw new IllegalArgumentException("Absence day must be between 0 (Monday) and 4 (Friday).");
         }
 
         // Sauvegarde du planning précédent avant modification de la semaine
@@ -1181,7 +1172,7 @@ public final class HospitalDataService {
                     }
                 }
                 List<Absence> newAbsences = new ArrayList<>(d.absences());
-                newAbsences.add(new Absence(absenceWin, "Absence imprévue"));
+                newAbsences.add(new Absence(absenceWin, "Unexpected absence"));
                 updatedDoctors.add(new Doctor(
                         d.id(), d.code(), d.departmentCode(), d.displayName(), d.email(),
                         d.specialtyCodes(), remainingAvail, newAbsences, d.breaks()));
@@ -1190,7 +1181,7 @@ public final class HospitalDataService {
             }
         }
         if (!doctorFound) {
-            throw new IllegalArgumentException("Médecin introuvable : " + doctorCode);
+            throw new IllegalArgumentException("Doctor not found: " + doctorCode);
         }
 
         HospitalWeek updatedWeek = new HospitalWeek(
@@ -1242,10 +1233,10 @@ public final class HospitalDataService {
         try {
         Objects.requireNonNull(optimizer, "optimizer");
         if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
-            throw new IllegalStateException("Générez d'abord un planning avant d'ajouter une arrivée urgente.");
+            throw new IllegalStateException("Generate a timetable before adding an urgent request.");
         }
         if (dayIndex < 0 || dayIndex > 4) {
-            throw new IllegalArgumentException("Le jour de l'urgence doit être compris entre 0 (Lundi) et 4 (Vendredi).");
+            throw new IllegalArgumentException("Urgent request day must be between 0 (Monday) and 4 (Friday).");
         }
 
         ScheduleSnapshot.Stored sourceVersion = configuration == null ? null

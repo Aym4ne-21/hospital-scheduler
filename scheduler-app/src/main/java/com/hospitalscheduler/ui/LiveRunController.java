@@ -65,14 +65,14 @@ public final class LiveRunController {
 
     private final ComboBox<String> engineACombo = new ComboBox<>();
     private final ComboBox<String> engineBCombo = new ComboBox<>();
-    private final Button runSingleBtn = new Button("Lancer Moteur Sélectionné");
-    private final Button runRaceBtn = new Button("Course Parallèle (A vs B)");
+    private final Button runSingleBtn = new Button("Run selected algorithm");
+    private final Button runRaceBtn = new Button("Race algorithms (A vs B)");
     private final Button pauseBtn = new Button("Pause");
-    private final Button resumeBtn = new Button("Reprendre");
-    private final Button stopBtn = new Button("Arrêter");
-    private final Button openCalBtn = new Button("Voir Meilleur Planning →");
+    private final Button resumeBtn = new Button("Resume");
+    private final Button stopBtn = new Button("Stop");
+    private final Button openCalBtn = new Button("View best timetable →");
 
-    private final Label liveStatusLabel = new Label("Prêt : lancez une optimisation simple ou une course parallèle.");
+    private final Label liveStatusLabel = new Label("Ready. Run one algorithm or race two algorithms.");
     private final LineChart<Number, Number> convergenceChart;
     private final TableView<RunSummaryRow> comparisonTable = new TableView<>();
 
@@ -96,11 +96,11 @@ public final class LiveRunController {
         this.feedbackConsumer = feedbackConsumer;
 
         NumberAxis xAxis = new NumberAxis();
-        xAxis.setLabel("Itération");
+        xAxis.setLabel("Iteration");
         xAxis.setForceZeroInRange(true);
 
         NumberAxis yAxis = new NumberAxis();
-        yAxis.setLabel("Coût souple — violations affichées séparément");
+        yAxis.setLabel("Cost — conflicts shown separately");
         yAxis.setForceZeroInRange(false);
 
         this.convergenceChart = new LineChart<>(xAxis, yAxis);
@@ -108,7 +108,7 @@ public final class LiveRunController {
         this.convergenceChart.setCreateSymbols(false);
         this.convergenceChart.setLegendVisible(true);
         this.convergenceChart.setPrefHeight(270);
-        this.convergenceChart.setTitle("Convergence en Direct (plus bas = meilleur)");
+        this.convergenceChart.setTitle("Live progress (lower is better)");
 
         buildUI();
         updateControlButtons(false, false);
@@ -133,28 +133,28 @@ public final class LiveRunController {
         card.getStyleClass().add("card");
         card.setPadding(new Insets(18, 20, 18, 20));
 
-        Label title = new Label("Exécution en Direct & Course Parallèle");
+        Label title = new Label("Live run and comparison");
         title.getStyleClass().add("card-title");
 
-        Label subtitle = new Label("Exécutez un moteur en arrière-plan ou comparez deux moteurs en parallèle sur la même semaine.");
+        Label subtitle = new Label("Run one algorithm or compare two on the same hospital week.");
         subtitle.getStyleClass().add("page-subtitle");
 
         List<String> availableEngines = List.of(
-                "Recuit Simulé (Géométrique)",
-                "Recuit Simulé (Linéaire)",
-                "Algorithme Génétique (GA)",
-                "Algorithme Mémétique",
+                "Simulated Annealing (Geometric)",
+                "Simulated Annealing (Linear)",
+                "Genetic Algorithm (GA)",
+                "Memetic Algorithm",
                 "Hill Climbing",
-                "Recherche Tabou",
-                "Glouton",
+                "Tabu Search",
+                "Greedy",
                 "Branch and Bound (<= 15)"
         );
         engineACombo.getItems().setAll(availableEngines);
-        engineACombo.setValue("Recuit Simulé (Géométrique)");
+        engineACombo.setValue("Simulated Annealing (Geometric)");
         engineACombo.setPrefWidth(230);
 
         engineBCombo.getItems().setAll(availableEngines);
-        engineBCombo.setValue("Algorithme Génétique (GA)");
+        engineBCombo.setValue("Genetic Algorithm (GA)");
         engineBCombo.setPrefWidth(230);
 
         runSingleBtn.getStyleClass().add("btn-primary");
@@ -183,8 +183,8 @@ public final class LiveRunController {
         launchRow.setAlignment(Pos.CENTER_LEFT);
         launchRow.getChildren().addAll(
                 runSingleBtn,
-                new Label("Moteur A :"), engineACombo,
-                new Label("vs Moteur B :"), engineBCombo,
+                new Label("Algorithm A:"), engineACombo,
+                new Label("vs algorithm B:"), engineBCombo,
                 runRaceBtn
         );
 
@@ -204,27 +204,27 @@ public final class LiveRunController {
 
     @SuppressWarnings("unchecked")
     private void setupComparisonTable() {
-        TableColumn<RunSummaryRow, String> nameCol = new TableColumn<>("Moteur");
+        TableColumn<RunSummaryRow, String> nameCol = new TableColumn<>("Algorithm");
         nameCol.setCellValueFactory(d -> d.getValue().engineName);
         nameCol.setPrefWidth(210);
 
-        TableColumn<RunSummaryRow, String> statusCol = new TableColumn<>("Statut");
+        TableColumn<RunSummaryRow, String> statusCol = new TableColumn<>("Status");
         statusCol.setCellValueFactory(d -> d.getValue().status);
         statusCol.setPrefWidth(120);
 
-        TableColumn<RunSummaryRow, String> iterCol = new TableColumn<>("Itérations");
+        TableColumn<RunSummaryRow, String> iterCol = new TableColumn<>("Iterations");
         iterCol.setCellValueFactory(d -> d.getValue().iterations);
         iterCol.setPrefWidth(95);
 
-        TableColumn<RunSummaryRow, String> hardCol = new TableColumn<>("Violations dures");
+        TableColumn<RunSummaryRow, String> hardCol = new TableColumn<>("Conflicts");
         hardCol.setCellValueFactory(d -> d.getValue().hardViolations);
         hardCol.setPrefWidth(120);
 
-        TableColumn<RunSummaryRow, String> softCol = new TableColumn<>("Coût souple");
+        TableColumn<RunSummaryRow, String> softCol = new TableColumn<>("Cost");
         softCol.setCellValueFactory(d -> d.getValue().softCost);
         softCol.setPrefWidth(110);
 
-        TableColumn<RunSummaryRow, String> timeCol = new TableColumn<>("Durée active");
+        TableColumn<RunSummaryRow, String> timeCol = new TableColumn<>("Active time");
         timeCol.setCellValueFactory(d -> d.getValue().elapsedMs);
         timeCol.setPrefWidth(115);
 
@@ -240,12 +240,12 @@ public final class LiveRunController {
     private void handleRunSingle() {
         String err = settingsController.validateInputs();
         if (err != null && !err.isEmpty()) {
-            showAlert(Alert.AlertType.WARNING, "Paramètres invalides", err);
+            showAlert(Alert.AlertType.WARNING, "Invalid settings", err);
             return;
         }
         HospitalWeek week = dataService.getCurrentWeek();
         if (week == null || dataService.getCurrentProblem() == null) {
-            setStatus("Aucune semaine chargée à optimiser.");
+            setStatus("Load a hospital week before running an algorithm.");
             return;
         }
 
@@ -259,12 +259,12 @@ public final class LiveRunController {
     private void handleRunParallelRace() {
         String err = settingsController.validateInputs();
         if (err != null && !err.isEmpty()) {
-            showAlert(Alert.AlertType.WARNING, "Paramètres invalides", err);
+            showAlert(Alert.AlertType.WARNING, "Invalid settings", err);
             return;
         }
         HospitalWeek week = dataService.getCurrentWeek();
         if (week == null || dataService.getCurrentProblem() == null) {
-            setStatus("Aucune semaine chargée à optimiser.");
+            setStatus("Load a hospital week before running an algorithm.");
             return;
         }
 
@@ -284,8 +284,8 @@ public final class LiveRunController {
         try {
             prepared = dataService.prepareCurrentWeekForRun();
         } catch (RuntimeException ex) {
-            showAlert(Alert.AlertType.ERROR, "Erreur de préparation", ex.getMessage());
-            setStatus("Erreur de préparation : " + ex.getMessage());
+            showAlert(Alert.AlertType.ERROR, "Could not prepare run", ex.getMessage());
+            setStatus("Could not prepare run: " + ex.getMessage());
             return;
         }
 
@@ -304,7 +304,7 @@ public final class LiveRunController {
 
         int sampleStride = Math.max(1, params.maxIterations() / MAX_CHART_POINTS_PER_SERIES);
         updateControlButtons(true, false);
-        setStatus("Exécution en cours (" + runners.size() + " moteur(s))...");
+        setStatus("Running (" + runners.size() + " algorithms)...");
 
         for (NamedRunner named : runners) {
             String runCode = "RUN-" + UUID.randomUUID();
@@ -354,18 +354,18 @@ public final class LiveRunController {
         activeStates.clear();
         dataService.endOptimization();
         updateControlButtons(false, false);
-        setStatus("Données modifiées : relancez le calcul sur la nouvelle semaine.");
+        setStatus("Data changed. Start a new run for the updated week.");
         return false;
     }
 
     private String algorithmIdForLabel(String label) {
         if (label == null) return "greedy.v1";
         if (label.contains("Branch")) return "bb.v1";
-        if (label.contains("Mémétique")) return "memetic.v1";
-        if (label.contains("Génétique")) return "ga.v1";
+        if (label.contains("Memetic")) return "memetic.v1";
+        if (label.contains("Genetic")) return "ga.v1";
         if (label.contains("Hill")) return "hc.v1";
-        if (label.contains("Tabou")) return "tabu.v1";
-        if (label.contains("Recuit")) return "sa.v1";
+        if (label.contains("Tabu")) return "tabu.v1";
+        if (label.contains("Annealing")) return "sa.v1";
         return "greedy.v1";
     }
 
@@ -413,8 +413,8 @@ public final class LiveRunController {
 
         if (error != null) {
             String msg = error.getCause() != null ? error.getCause().getMessage() : error.getMessage();
-            state.row.status.set("Erreur");
-            setStatus("Erreur sur " + state.displayName + " : " + msg);
+            state.row.status.set("Error");
+            setStatus("Error in " + state.displayName + " : " + msg);
         } else if (result != null) {
             state.row.status.set(result.status().name());
             state.row.iterations.set(String.valueOf(result.completedIterations()));
@@ -438,7 +438,7 @@ public final class LiveRunController {
             if (bestSessionResult != null) {
                 String summary = String.format(
                         Locale.US,
-                        "Terminé • Meilleur : %s (%s) • Violations dures : %d • Coût souple : %.2f • Durée : %d ms",
+                        "Finished • Best: %s (%s) • Conflicts: %d • Cost: %.2f • Time: %d ms",
                         bestSessionEngineName,
                         bestSessionResult.status().name(),
                         bestSessionResult.bestFitness().hardViolations(),
@@ -461,11 +461,11 @@ public final class LiveRunController {
         }
         for (RunState s : activeStates.values()) {
             if (!s.finished) {
-                s.row.status.set("En pause");
+                s.row.status.set("Paused");
             }
         }
         updateControlButtons(true, true);
-        setStatus("Exécution mise en pause. Cliquez sur Reprendre pour continuer.");
+        setStatus("Paused. Click Resume to continue.");
     }
 
     // [NOTE] Reprend tous les moteurs mis en pause.
@@ -475,11 +475,11 @@ public final class LiveRunController {
         }
         for (RunState s : activeStates.values()) {
             if (!s.finished) {
-                s.row.status.set("En cours");
+                s.row.status.set("Running");
             }
         }
         updateControlButtons(true, false);
-        setStatus("Exécution reprise...");
+        setStatus("Resumed...");
     }
 
     // [NOTE] Demande l'arrêt coopératif de tous les moteurs actifs.
@@ -487,11 +487,23 @@ public final class LiveRunController {
         cancelActiveRunsSilent();
         for (RunState s : activeStates.values()) {
             if (!s.finished) {
-                s.row.status.set("Arrêté");
+                s.row.status.set("Stopped");
             }
         }
         updateControlButtons(false, false);
-        setStatus("Arrêt demandé sur les moteurs actifs.");
+        setStatus("Stop requested for active algorithms.");
+    }
+
+    /** Discard callbacks as well as cancelling workers, so a loaded version stays on screen. */
+    public void cancelForScheduleChange() {
+        activeStates.clear();
+        cancelActiveRunsSilent();
+        activeHandles.clear();
+        completedPlans.clear();
+        bestSessionResult = null;
+        dataService.endOptimization();
+        updateControlButtons(false, false);
+        setStatus("Saved schedule loaded. Start a new run to optimize it.");
     }
 
     private void cancelActiveRunsSilent() {
@@ -508,14 +520,14 @@ public final class LiveRunController {
     }
 
     private void refreshLiveBanner() {
-        StringBuilder sb = new StringBuilder("Suivi direct : ");
+        StringBuilder sb = new StringBuilder("Live progress: ");
         int idx = 0;
         for (RunState s : activeStates.values()) {
             if (idx > 0) sb.append("  |  ");
             sb.append(s.displayName)
                     .append(" [it=").append(s.row.iterations.get())
-                    .append(", viol=").append(s.row.hardViolations.get())
-                    .append(", coût=").append(s.row.softCost.get()).append("]");
+                    .append(", conflicts=").append(s.row.hardViolations.get())
+                    .append(", cost=").append(s.row.softCost.get()).append("]");
             idx++;
         }
         setStatus(sb.toString());
@@ -586,7 +598,7 @@ public final class LiveRunController {
 
     public static final class RunSummaryRow {
         final SimpleStringProperty engineName;
-        final SimpleStringProperty status = new SimpleStringProperty("En cours");
+        final SimpleStringProperty status = new SimpleStringProperty("Running");
         final SimpleStringProperty iterations = new SimpleStringProperty("0");
         final SimpleStringProperty hardViolations = new SimpleStringProperty("—");
         final SimpleStringProperty softCost = new SimpleStringProperty("—");

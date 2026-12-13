@@ -60,9 +60,34 @@ For Supabase, copy the **Direct connection** or **Session pooler** settings from
 
 Connecting reopens the matching stored hospital week and its confirmed timetable when they exist. Generated instances in PostgreSQL mode use separate hospital codes to keep their data isolated.
 
+See the [experiments quick guide](docs/experiments.md) for comparisons, parameter tuning and saved results.
+
 Save the hospital week, candidates and experiments to PostgreSQL to reopen them after restarting. The database prevents overlapping confirmed doctor or room reservations.
 
 The dashboard chart counts only **confirmed appointment start dates** from SQL, grouped by hospital timezone and selected week. It excludes candidates, previews and patient availability. Confirm a timetable or press **Charger** to refresh the counts.
+
+## Realistic local test week
+
+The Atlas dataset is synthetic and preserves the existing starter hospital. It contains 4 departments, 12 doctors, 8 rooms, 120 patients and 150 requests. It includes repeat visits, morning/afternoon availability, preferred windows, varied durations and urgency, lunch breaks, training absences and equipment requirements.
+
+```sh
+sh mvnw -B -DskipTests -Pjpackage-input package
+java -cp 'scheduler-app/target/classes:scheduler-app/target/jpackage-input/*' \
+  com.hospitalscheduler.tools.PopulateDatabase --realistic --week 2026-12-14
+```
+
+The command writes only to the saved **LOCAL** profile and preserves a week that already contains requests. A feasible initial timetable is saved and confirmed, and an importable copy is written to `datasets/realistic-hospital-week.json`.
+
+To try it in the app, select **LOCAL**, enter hospital **HOSPITAL-ATLAS**, select **14 December 2026**, and press **Charger**. The dashboard should show 150 requests, 120 patients, 12 doctors / 8 rooms, and confirmed daily counts **28 / 34 / 26 / 32 / 30**. In the calendar, filter by one doctor or room to inspect individual appointments.
+
+For a hands-on test: run an algorithm, save its candidate, drag an unlocked appointment onto an occupied slot and observe the conflict, then try confirming it. Confirmation should be rejected while the existing confirmed timetable remains intact. Reload a saved feasible version to restore the editor. Locks prevent dragging and remain fixed during subsequent runs.
+
+The maintained local acceptance runner exercises the same realistic week on a disposable PostgreSQL database. It checks candidate/confirmation behavior, six non-exact algorithms from a shared feasible warm start, the SA/GA race, locks, manual edits, doctor absence, urgent arrival, saved histories and a 20-seed experiment. It requires the local role to create databases; it leaves the populated hospital unchanged. After building, run:
+
+```sh
+java -Xmx1g -cp 'scheduler-app/target/test-classes:scheduler-app/target/classes:scheduler-app/target/jpackage-input/*' \
+  com.hospitalscheduler.service.RealisticDatabaseAcceptance
+```
 
 ## Checks and evidence
 

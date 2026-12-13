@@ -12,13 +12,13 @@ public final class LinearCooling implements CoolingSchedule {
 
     public LinearCooling(double initialTemperature, double step, double minTemperature) {
         if (!Double.isFinite(initialTemperature) || initialTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température initiale T0 doit être strictement positive.");
+            throw new IllegalArgumentException("Initial temperature must be greater than zero.");
         }
         if (!Double.isFinite(step) || step <= 0.0) {
-            throw new IllegalArgumentException("Le pas de refroidissement doit être strictement positif.");
+            throw new IllegalArgumentException("Cooling step must be greater than zero.");
         }
         if (!Double.isFinite(minTemperature) || minTemperature <= 0.0 || minTemperature > initialTemperature) {
-            throw new IllegalArgumentException("La température minimale doit être dans (0, T0].");
+            throw new IllegalArgumentException("Minimum temperature must be in (0, T0].");
         }
         this.initialTemperature = initialTemperature;
         this.step = step;
@@ -28,13 +28,13 @@ public final class LinearCooling implements CoolingSchedule {
     // [NOTE] Construit un refroidissement linéaire qui atteint minTemperature en exactement totalSteps étapes.
     public static LinearCooling overSteps(double initialTemperature, double minTemperature, int totalSteps) {
         if (totalSteps <= 0) {
-            throw new IllegalArgumentException("Le nombre d'étapes doit être strictement positif.");
+            throw new IllegalArgumentException("Step count must be greater than zero.");
         }
         if (!Double.isFinite(initialTemperature) || initialTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température initiale T0 doit être strictement positive.");
+            throw new IllegalArgumentException("Initial temperature must be greater than zero.");
         }
         if (!Double.isFinite(minTemperature) || minTemperature <= 0.0 || minTemperature >= initialTemperature) {
-            throw new IllegalArgumentException("La température minimale doit être strictement dans (0, T0).");
+            throw new IllegalArgumentException("Minimum temperature must be strictly in (0, T0).");
         }
         double computedStep = (initialTemperature - minTemperature) / totalSteps;
         return new LinearCooling(initialTemperature, computedStep, minTemperature);
@@ -63,7 +63,7 @@ public final class LinearCooling implements CoolingSchedule {
     @Override
     public double temperatureAt(int iteration) {
         if (iteration < 0) {
-            throw new IllegalArgumentException("L'itération ne peut pas être négative.");
+            throw new IllegalArgumentException("Iteration cannot be negative.");
         }
         double raw = initialTemperature - (step * iteration);
         if (raw < minTemperature) {

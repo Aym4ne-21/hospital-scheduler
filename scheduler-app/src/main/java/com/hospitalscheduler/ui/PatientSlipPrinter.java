@@ -19,8 +19,8 @@ import java.util.Objects;
  */
 public final class PatientSlipPrinter {
 
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("EEEE dd/MM/yyyy");
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("EEEE dd/MM/yyyy", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ENGLISH);
 
     private PatientSlipPrinter() { }
 
@@ -37,7 +37,7 @@ public final class PatientSlipPrinter {
         Label header = new Label(hospName);
         header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #0F766E;");
 
-        Label sub = new Label("FICHE DE CONVOCATION — RENDEZ-VOUS PATIENT");
+        Label sub = new Label("PATIENT APPOINTMENT SLIP");
         sub.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #475569;");
 
         String dateStr = appointment.getTimeSlot().getStart().format(DATE_FMT);
@@ -50,14 +50,14 @@ public final class PatientSlipPrinter {
                 header,
                 sub,
                 new Separator(),
-                infoLine("Patient :", appointment.getRequest().getPatient().getName()),
-                infoLine("Spécialité :", appointment.getRequest().getSpecialty()),
-                infoLine("Médecin :", appointment.getDoctor().getName()),
-                infoLine("Salle :", appointment.getRoom().getName()),
-                infoLine("Date :", dateStr),
-                infoLine("Horaire :", timeStr),
-                infoLine("Priorité :", urgencyStr),
-                infoLine("Statut :", locked ? "Confirmé (Verrouillé)" : "Planifié"),
+                infoLine("Patient:", appointment.getRequest().getPatient().getName()),
+                infoLine("Specialty:", appointment.getRequest().getSpecialty()),
+                infoLine("Doctor:", appointment.getDoctor().getName()),
+                infoLine("Room:", appointment.getRoom().getName()),
+                infoLine("Date:", dateStr),
+                infoLine("Time:", timeStr),
+                infoLine("Urgency:", urgencyStr),
+                infoLine("Appointment lock:", locked ? "Locked" : "Unlocked"),
                 new Separator(),
                 footerNote()
         );
@@ -95,7 +95,7 @@ public final class PatientSlipPrinter {
     }
 
     private static Label footerNote() {
-        Label note = new Label("Merci de vous présenter 15 minutes avant l'heure de votre consultation.");
+        Label note = new Label("Please arrive 15 minutes before your appointment.");
         note.setStyle("-fx-font-size: 10.5px; -fx-text-fill: #64748B;");
         note.setWrapText(true);
         return note;
