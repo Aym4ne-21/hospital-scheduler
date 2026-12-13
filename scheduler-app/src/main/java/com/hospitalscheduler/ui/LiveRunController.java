@@ -352,7 +352,7 @@ public final class LiveRunController {
                         }
                     });
 
-            RunState state = new RunState(handle.id(), named.displayName, series, row);
+            RunState state = new RunState(named.displayName, series, row);
             activeStates.put(handle.id(), state);
             activeHandles.add(handle);
 
@@ -600,15 +600,13 @@ public final class LiveRunController {
     }
 
     private static final class RunState {
-        final UUID runId;
         final String displayName;
         final XYChart.Series<Number, Number> series;
         final RunSummaryRow row;
         int lastPlottedIter = -100000;
         boolean finished = false;
 
-        RunState(UUID runId, String displayName, XYChart.Series<Number, Number> series, RunSummaryRow row) {
-            this.runId = runId;
+        RunState(String displayName, XYChart.Series<Number, Number> series, RunSummaryRow row) {
             this.displayName = displayName;
             this.series = series;
             this.row = row;

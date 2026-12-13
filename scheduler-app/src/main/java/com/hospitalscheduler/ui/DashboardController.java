@@ -1,7 +1,5 @@
 package com.hospitalscheduler.ui;
 
-import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
-
 import com.hospitalscheduler.optimization.*;
 import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
@@ -1098,7 +1096,8 @@ public final class DashboardController {
             sTotal.getData().add(new XYChart.Data<>(DAY_NAMES[i], totalByDay[i]));
             sUrg.getData().add(new XYChart.Data<>(DAY_NAMES[i], urgentByDay[i]));
         }
-        weeklyActivityChart.getData().addAll(sTotal, sUrg);
+        weeklyActivityChart.getData().add(sTotal);
+        weeklyActivityChart.getData().add(sUrg);
     }
 
     // [NOTE] Remplit la carte "Demandes de Consultation" de la Vue d'ensemble avec les demandes réelles et leurs badges d'urgence.

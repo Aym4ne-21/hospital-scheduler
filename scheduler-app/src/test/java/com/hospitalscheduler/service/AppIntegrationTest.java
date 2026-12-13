@@ -1,7 +1,5 @@
 package com.hospitalscheduler.service;
 
-import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
-
 import com.hospitalscheduler.model.Appointment;
 import com.hospitalscheduler.model.Doctor;
 import com.hospitalscheduler.model.Schedule;
