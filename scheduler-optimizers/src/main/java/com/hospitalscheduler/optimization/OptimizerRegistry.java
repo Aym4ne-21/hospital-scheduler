@@ -4,6 +4,9 @@ import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer
 
 import com.hospitalscheduler.optimization.greedy.*;
 import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer;
+import com.hospitalscheduler.optimization.tabu.TabuSearchOptimizer;
+import com.hospitalscheduler.optimization.config.OptimizationConfigurationCodec;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import java.time.LocalDate;
 import java.util.*;
@@ -46,7 +49,15 @@ public final class OptimizerRegistry {
                         (LocalDate monday, NoConfig config) -> new GreedyOptimizer(new GreedyScheduleConstructor(monday))),
                 new Registration<>(new ScheduleSnapshot.Algorithm("bb.v1", "Branch and Bound", "1"), OptimizerRegistry::noConfig,
                         (LocalDate monday, NoConfig config) -> new BranchAndBoundOptimizer(monday)),
-                GeneticOptimizer.registration()));
+                GeneticOptimizer.registration(),
+                new Registration<>(new ScheduleSnapshot.Algorithm("hc.v1", "Hill Climbing", "1"),
+                        OptimizationConfigurationCodec::hillClimbingConfig,
+                        (LocalDate monday, OptimizationConfigurationCodec.HillClimbingSettings config) ->
+                                new HillClimbingOptimizer(new Neighborhood(monday), config.strategy(), config.maxRestarts(), config.restartSteps())),
+                TabuSearchOptimizer.registration(),
+                new Registration<>(new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1"),
+                        OptimizationConfigurationCodec::annealingConfig,
+                        (LocalDate monday, OptimizationConfigurationCodec.AnnealingSettings config) -> config.create())));
     }
     public enum NoConfig { INSTANCE }
     private static NoConfig noConfig(String json) {

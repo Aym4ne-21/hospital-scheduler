@@ -7,6 +7,9 @@ import com.hospitalscheduler.optimization.common.IntegerStabilityEvaluator;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import com.hospitalscheduler.optimization.genetic.GeneticConfig;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer.SelectionStrategy;
+import com.hospitalscheduler.optimization.tabu.TabuSearchConfig;
+import com.hospitalscheduler.optimization.simulatedAnnealing.*;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
@@ -60,8 +63,83 @@ public final class OptimizationConfigurationCodec {
     /** Canonical engine object for the selected registered configuration family. */
     public String engineConfig(String algorithmId, String json) {
         if (algorithmId.equals("ga.v1")) return geneticJson(geneticConfig(json));
+        if (algorithmId.equals("sa.v1")) return annealingJson(annealingConfig(json));
+        if (algorithmId.equals("hc.v1")) {
+            HillClimbingSettings c = hillClimbingConfig(json);
+            return "{\"strategy\":\"" + c.strategy() + "\",\"maxRestarts\":" + c.maxRestarts() + ",\"restartSteps\":" + c.restartSteps() + "}";
+        }
+        if (algorithmId.equals("tabu.v1")) {
+            TabuSearchConfig c = TabuSearchConfig.fromJson(json);
+            return "{\"tenure\":" + c.tenure() + ",\"aspiration\":" + c.aspiration()
+                    + ",\"diversification\":" + c.diversification() + ",\"diversificationAfter\":" + c.diversificationAfter() + "}";
+        }
         if (!Set.of("greedy.v1", "bb.v1").contains(algorithmId)) throw new IllegalArgumentException("Unsupported algorithm: " + algorithmId);
         return engineConfig(json);
+    }
+    /** Settings accepted by the existing Hill Climbing constructors. */
+    public record HillClimbingSettings(SelectionStrategy strategy, int maxRestarts, int restartSteps) {
+        public HillClimbingSettings {
+            Objects.requireNonNull(strategy);
+            if (maxRestarts < 0 || restartSteps < 1) throw new IllegalArgumentException("Invalid Hill Climbing restart settings");
+        }
+    }
+    public static HillClimbingSettings hillClimbingConfig(String json) {
+        Map<String, Object> values = object(new Parser(json).parse());
+        if (!Set.of("strategy", "maxRestarts", "restartSteps").containsAll(values.keySet()))
+            throw new IllegalArgumentException("Unsupported Hill Climbing settings");
+        return new HillClimbingSettings(SelectionStrategy.valueOf(optionString(values, "strategy", "STEEPEST_DESCENT")),
+                optionInt(values, "maxRestarts", 0), optionInt(values, "restartSteps", 4));
+    }
+    /** Existing SA constructor parameters; validation is delegated to the algorithm and cooling constructors. */
+    public record AnnealingSettings(CoolingSchedule coolingSchedule, double hardPenaltyWeight, boolean autoCalibrateT0,
+            double targetInitialAcceptance, int calibrationSamples, boolean reheatingEnabled,
+            int reheatStagnationThreshold, double reheatFactor, int maxReheats) {
+        public SimulatedAnnealingOptimizer create() {
+            return new SimulatedAnnealingOptimizer(coolingSchedule, hardPenaltyWeight, autoCalibrateT0,
+                    targetInitialAcceptance, calibrationSamples, reheatingEnabled, reheatStagnationThreshold, reheatFactor, maxReheats);
+        }
+    }
+    public static AnnealingSettings annealingConfig(String json) {
+        Map<String, Object> values = object(new Parser(json).parse());
+        String cooling = optionString(values, "cooling", "GEOMETRIC");
+        if (!Set.of("GEOMETRIC", "LINEAR").contains(cooling)) throw new IllegalArgumentException("Unsupported cooling strategy");
+        Set<String> keys = new HashSet<>(Set.of("cooling", "initialTemperature", "minTemperature", "hardPenaltyWeight",
+                "autoCalibrateT0", "targetInitialAcceptance", "calibrationSamples", "reheatingEnabled",
+                "reheatStagnationThreshold", "reheatFactor", "maxReheats"));
+        keys.add(cooling.equals("GEOMETRIC") ? "alpha" : "step");
+        if (!keys.containsAll(values.keySet())) throw new IllegalArgumentException("Unsupported annealing settings");
+        double initial = optionDouble(values, "initialTemperature", 100);
+        double minimum = optionDouble(values, "minTemperature", 0.01);
+        CoolingSchedule schedule = cooling.equals("GEOMETRIC")
+                ? new GeometricCooling(initial, optionDouble(values, "alpha", 0.95), minimum)
+                : new LinearCooling(initial, optionDouble(values, "step", 1), minimum);
+        var config = new AnnealingSettings(schedule,
+                optionDouble(values, "hardPenaltyWeight", SimulatedAnnealingOptimizer.DEFAULT_HARD_PENALTY),
+                optionBoolean(values, "autoCalibrateT0", false),
+                optionDouble(values, "targetInitialAcceptance", SimulatedAnnealingOptimizer.DEFAULT_TARGET_ACCEPTANCE),
+                optionInt(values, "calibrationSamples", SimulatedAnnealingOptimizer.DEFAULT_CALIBRATION_SAMPLES),
+                optionBoolean(values, "reheatingEnabled", false),
+                optionInt(values, "reheatStagnationThreshold", SimulatedAnnealingOptimizer.DEFAULT_REHEAT_STAGNATION),
+                optionDouble(values, "reheatFactor", SimulatedAnnealingOptimizer.DEFAULT_REHEAT_FACTOR),
+                optionInt(values, "maxReheats", SimulatedAnnealingOptimizer.DEFAULT_MAX_REHEATS));
+        config.create(); // Reuse all existing constructor range checks, including inactive options.
+        return config;
+    }
+    private static String annealingJson(AnnealingSettings c) {
+        CoolingSchedule cooling = c.coolingSchedule();
+        String rate = cooling instanceof GeometricCooling geometric ? "\"alpha\":" + decimal(geometric.alpha())
+                : "\"step\":" + decimal(((LinearCooling) cooling).step());
+        return "{\"cooling\":\"" + cooling.getName() + "\",\"initialTemperature\":" + decimal(cooling.initialTemperature())
+                + ",\"minTemperature\":" + decimal(cooling.minTemperature()) + "," + rate
+                + ",\"hardPenaltyWeight\":" + decimal(c.hardPenaltyWeight()) + ",\"autoCalibrateT0\":" + c.autoCalibrateT0()
+                + ",\"targetInitialAcceptance\":" + decimal(c.targetInitialAcceptance()) + ",\"calibrationSamples\":" + c.calibrationSamples()
+                + ",\"reheatingEnabled\":" + c.reheatingEnabled() + ",\"reheatStagnationThreshold\":" + c.reheatStagnationThreshold()
+                + ",\"reheatFactor\":" + decimal(c.reheatFactor()) + ",\"maxReheats\":" + c.maxReheats() + "}";
+    }
+    private static boolean optionBoolean(Map<String, Object> values, String key, boolean fallback) {
+        if (!values.containsKey(key)) return fallback;
+        if (!(values.get(key) instanceof Boolean flag)) throw new IllegalArgumentException("JSON boolean required: " + key);
+        return flag;
     }
     /** Uses the same bounded JSON parser as the persisted envelope. Omitted GA options receive effective defaults. */
     public static GeneticConfig geneticConfig(String json) {
@@ -104,9 +182,10 @@ public final class OptimizationConfigurationCodec {
         StringJoiner fields = new StringJoiner(",", "{", "}");
         values.forEach((key, value) -> {
             // Restrict keys and enum strings before rendering; never emit unescaped arbitrary JSON text.
-            if (!key.matches("[A-Za-z]+")) throw new IllegalArgumentException("Invalid engine key");
+            if (!key.matches("[A-Za-z][A-Za-z0-9]*")) throw new IllegalArgumentException("Invalid engine key");
             String rendered;
             if (value instanceof String text && text.matches("[A-Z_]+")) rendered = "\"" + text + "\"";
+            else if (value instanceof Boolean flag) rendered = flag.toString();
             else rendered = number(value).toString();
             fields.add("\"" + key + "\":" + rendered);
         });
@@ -218,6 +297,8 @@ public final class OptimizationConfigurationCodec {
             if (peek('{')) return objectValue(depth + 1);
             if (peek('"')) return quoted();
             if (text.startsWith("null", position)) { position += 4; return null; }
+            if (text.startsWith("true", position)) { position += 4; return Boolean.TRUE; }
+            if (text.startsWith("false", position)) { position += 5; return Boolean.FALSE; }
             int begin = position;
             take('-');
             if (!take('0')) { if (!digit('1', '9')) throw error(); while (digit('0', '9')) { /* consume digits */ } }
