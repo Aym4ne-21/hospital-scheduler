@@ -33,15 +33,7 @@ public interface OptimizationService {
             Objects.requireNonNull(prepared); Objects.requireNonNull(metadata); Objects.requireNonNull(result);
             checkMetadata(prepared, metadata);
             new Neighborhood(prepared.week().startsOn()).enumerate(prepared.problem(), result.bestSchedule(), prepared.lockedRequestIds(), () -> false);
-            Map<Long, Appointment> baseline = new HashMap<>();
-            prepared.initialSchedule().getAppointments().forEach(a -> baseline.put(a.getRequest().getId(), a));
-            for (Appointment a : result.bestSchedule().getAppointments()) {
-                if (!prepared.lockedRequestIds().contains(a.getRequest().getId())) continue;
-                Appointment old = baseline.get(a.getRequest().getId());
-                if (a.getDoctor().getId() != old.getDoctor().getId() || a.getRoom().getId() != old.getRoom().getId()
-                        || !a.getTimeSlot().getStart().equals(old.getTimeSlot().getStart())
-                        || !a.getTimeSlot().getEnd().equals(old.getTimeSlot().getEnd())) throw new IllegalArgumentException("Result changes a locked assignment");
-            }
+            SchedulingInputs.unchangedLocks(prepared.initialSchedule(), result.bestSchedule(), prepared.lockedRequestIds());
         }
     }
 

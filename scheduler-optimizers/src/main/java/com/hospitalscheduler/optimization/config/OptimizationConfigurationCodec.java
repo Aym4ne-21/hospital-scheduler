@@ -2,6 +2,10 @@ package com.hospitalscheduler.optimization.config;
 
 import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
 import com.hospitalscheduler.optimization.FitnessEvaluator;
+import com.hospitalscheduler.optimization.OptimizationProblem;
+import com.hospitalscheduler.optimization.common.IntegerStabilityEvaluator;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import com.hospitalscheduler.optimization.genetic.GeneticConfig;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -14,27 +18,40 @@ public final class OptimizationConfigurationCodec {
 
     public OptimizationConfiguration decode(String json) {
         Map<String, Object> root = object(new Parser(json).parse());
-        exactFields(root, FIELDS);
+        Set<String> fields = new HashSet<>(root.keySet()); fields.remove("objective");
+        if (!fields.equals(FIELDS)) throw new IllegalArgumentException("Missing or unsupported configuration fields");
         if (integer(root.get("schemaVersion")) != 1) throw new IllegalArgumentException("Unsupported configuration schema");
         Map<String, Object> weights = object(root.get("weights"));
         exactFields(weights, Set.of("waiting", "idle", "load"));
+        if (root.containsKey("objective")) {
+            // Reject fractional JSON values before double rounding could disguise them as integers.
+            for (String key : List.of("waiting", "idle")) {
+                long value = integer(weights.get(key));
+                if (value < 0 || value > StabilityObjective.MAX_EXACT) throw new IllegalArgumentException("Stability weight exceeds exact integer range");
+            }
+            if (number(weights.get("load")).signum() != 0) throw new IllegalArgumentException("Exact stability requires zero workload weight");
+        }
         return new OptimizationConfiguration(string(root.get("algorithmId")), integer(root.get("seed")),
                 intValue(root.get("maxIterations")), root.get("maxActiveTimeNanos") == null ? Optional.empty()
                         : Optional.of(Duration.ofNanos(integer(root.get("maxActiveTimeNanos")))),
                 root.get("maxStagnantIterations") == null ? OptionalInt.empty() : OptionalInt.of(intValue(root.get("maxStagnantIterations"))),
                 new OptimizationConfiguration.Weights(weight(weights.get("waiting")),
                         weight(weights.get("idle")), weight(weights.get("load"))),
-                string(root.get("initialization")), flatObject(object(root.get("engine"))));
+                string(root.get("initialization")), flatObject(object(root.get("engine"))),
+                root.containsKey("objective") ? Optional.of(stability(object(root.get("objective")))) : Optional.empty());
     }
 
     public String encode(OptimizationConfiguration config) {
         Objects.requireNonNull(config);
-        return "{\"schemaVersion\":1,\"algorithmId\":\"" + config.algorithmId() + "\",\"seed\":" + config.seed()
+        String encoded = "{\"schemaVersion\":1,\"algorithmId\":\"" + config.algorithmId() + "\",\"seed\":" + config.seed()
                 + ",\"maxIterations\":" + config.maxIterations() + ",\"maxActiveTimeNanos\":"
                 + (config.maxActiveTime().isPresent() ? config.maxActiveTime().get().toNanos() : "null")
                 + ",\"maxStagnantIterations\":" + (config.maxStagnantIterations().isPresent() ? config.maxStagnantIterations().getAsInt() : "null")
                 + ",\"weights\":{\"waiting\":" + decimal(config.weights().waiting()) + ",\"idle\":" + decimal(config.weights().idle())
-                + ",\"load\":" + decimal(config.weights().load()) + "},\"initialization\":\"" + config.initialization() + "\",\"engine\":" + config.engineConfigJson() + "}";
+                + ",\"load\":" + decimal(config.weights().load()) + "},\"initialization\":\"" + config.initialization() + "\",\"engine\":" + config.engineConfigJson()
+                + config.stability().map(value -> ",\"objective\":" + stabilityJson(value)).orElse("") + "}";
+        if (encoded.length() > 65536) throw new IllegalArgumentException("Configuration including stability reference exceeds size limit");
+        return encoded;
     }
     public String engineConfig(String json) {
         if (!object(new Parser(json).parse()).isEmpty()) throw new IllegalArgumentException("Current engines accept no engine settings");
@@ -95,9 +112,54 @@ public final class OptimizationConfigurationCodec {
         });
         return fields.toString();
     }
-    public FitnessEvaluator evaluator(OptimizationConfiguration config) { return new ConfiguredEvaluator(config.weights()); }
+    public FitnessEvaluator evaluator(OptimizationConfiguration config) {
+        if (config.stability().isPresent()) throw new IllegalArgumentException("Stability evaluation requires its problem snapshot");
+        return new ConfiguredEvaluator(config.weights());
+    }
+    public FitnessEvaluator evaluator(OptimizationConfiguration config, OptimizationProblem problem) {
+        return config.stability().<FitnessEvaluator>map(objective -> new IntegerStabilityEvaluator(problem, config.weights(), objective))
+                .orElseGet(() -> evaluator(config));
+    }
+    public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator, OptimizationProblem problem) {
+        if (config.stability().isPresent()) return evaluator instanceof IntegerStabilityEvaluator stable
+                && stable.matches(problem, config.weights(), config.stability().get());
+        return matchesEvaluator(config, evaluator);
+    }
     public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator) {
-        return evaluator instanceof ConfiguredEvaluator configured && configured.weights.equals(config.weights());
+        return config.stability().isEmpty() && evaluator instanceof ConfiguredEvaluator configured && configured.weights.equals(config.weights());
+    }
+    private static StabilityObjective stability(Map<String, Object> map) {
+        exactFields(map, Set.of("type", "sourceVersionId", "sourceCode", "monday", "softBound", "reference"));
+        if (!string(map.get("type")).equals("stability-integer.v1")) throw new IllegalArgumentException("Unsupported objective version");
+        List<StabilityObjective.Reference> reference = new ArrayList<>();
+        object(map.get("reference")).forEach((id, value) -> {
+            Map<String, Object> assignment = object(value); exactFields(assignment, Set.of("doctorId", "roomId", "start"));
+            try {
+                if (!id.matches("[1-9][0-9]*")) throw new IllegalArgumentException("Invalid reference request ID");
+                reference.add(new StabilityObjective.Reference(Long.parseLong(id), integer(assignment.get("doctorId")),
+                        integer(assignment.get("roomId")), LocalDateTime.parse(string(assignment.get("start")))));
+            } catch (java.time.DateTimeException | NumberFormatException invalid) { throw new IllegalArgumentException("Invalid stability reference", invalid); }
+        });
+        try {
+            return new StabilityObjective(integer(map.get("sourceVersionId")), string(map.get("sourceCode")),
+                    LocalDate.parse(string(map.get("monday"))), integer(map.get("softBound")), reference);
+        } catch (java.time.DateTimeException invalid) { throw new IllegalArgumentException("Invalid objective week", invalid); }
+    }
+    private static String stabilityJson(StabilityObjective value) {
+        StringJoiner references = new StringJoiner(",", "{", "}");
+        for (var r : value.reference()) references.add(quote(Long.toString(r.requestId())) + ":{\"doctorId\":" + r.doctorId()
+                + ",\"roomId\":" + r.roomId() + ",\"start\":" + quote(r.start().toString()) + "}");
+        return "{\"type\":\"stability-integer.v1\",\"sourceVersionId\":" + value.sourceVersionId() + ",\"sourceCode\":" + quote(value.sourceCode())
+                + ",\"monday\":" + quote(value.monday().toString()) + ",\"softBound\":" + value.softBound() + ",\"reference\":" + references + "}";
+    }
+    private static String quote(String text) {
+        StringBuilder result = new StringBuilder(); result.append('"');
+        for (char c : text.toCharArray()) {
+            if (c == '"' || c == '\\') result.append('\\').append(c);
+            else if (c < 32) result.append('\\').append('u').append(String.format("%04x", (int) c));
+            else result.append(c);
+        }
+        return result.append('"').toString();
     }
     /** Retains the shared evaluator and exact-search lower bound without changing its implementation. */
     private static final class ConfiguredEvaluator extends DefaultFitnessEvaluator {

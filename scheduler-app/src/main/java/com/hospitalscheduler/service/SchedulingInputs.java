@@ -42,13 +42,18 @@ final class SchedulingInputs {
     }
     static Schedule canonical(Schedule schedule, OptimizationProblem p) {
         if (!ScheduleCompletenessValidator.isComplete(p, schedule)) throw new IllegalArgumentException("Saved schedule must cover the current problem exactly");
+        return canonicalReferences(schedule, p);
+    }
+    /** Remaps a surviving subset without treating newly added requests as missing. */
+    static Schedule canonicalReferences(Schedule schedule, OptimizationProblem p) {
         Map<Long, AppointmentRequest> requests = new HashMap<>(); p.getRequests().forEach(r -> requests.put(r.getId(), r));
         Map<Long, Doctor> doctors = new HashMap<>(); p.getDoctors().forEach(d -> doctors.put(d.getId(), d));
         Map<Long, Room> rooms = new HashMap<>(); p.getRooms().forEach(r -> rooms.put(r.getId(), r));
         List<Appointment> result = new ArrayList<>();
         for (Appointment a : schedule.getAppointments()) {
             Doctor d = doctors.get(a.getDoctor().getId()); Room r = rooms.get(a.getRoom().getId());
-            if (d == null || r == null) throw new IllegalArgumentException("Saved schedule references a missing resource");
+            if (!requests.containsKey(a.getRequest().getId()) || d == null || r == null)
+                throw new IllegalArgumentException("Current timetable references a removed request or resource: " + a.getRequest().getId());
             result.add(new Appointment(requests.get(a.getRequest().getId()), d, r, a.getTimeSlot()));
         }
         return new Schedule(result);
@@ -62,6 +67,19 @@ final class SchedulingInputs {
                 selected.stream().map(Appointment::getRequest).toList());
         FitnessBreakdown fitness = new DefaultFitnessEvaluator().evaluate(lockedProblem, new Schedule(selected));
         if (fitness.hardViolations() != 0) throw new IllegalArgumentException("Locked appointments violate hard constraints: " + fitness.violationDetails());
+    }
+    static void unchangedLocks(Schedule original, Schedule candidate, Set<Long> locks) {
+        Map<Long, Appointment> baseline = new HashMap<>(); original.getAppointments().forEach(a -> baseline.put(a.getRequest().getId(), a));
+        Set<Long> seen = new HashSet<>();
+        for (Appointment a : candidate.getAppointments()) {
+            if (!locks.contains(a.getRequest().getId())) continue;
+            Appointment old = baseline.get(a.getRequest().getId());
+            if (old == null || a.getDoctor().getId() != old.getDoctor().getId() || a.getRoom().getId() != old.getRoom().getId()
+                    || !a.getTimeSlot().getStart().equals(old.getTimeSlot().getStart())
+                    || !a.getTimeSlot().getEnd().equals(old.getTimeSlot().getEnd())) throw new IllegalArgumentException("Result changes a locked assignment");
+            seen.add(a.getRequest().getId());
+        }
+        if (!seen.containsAll(locks)) throw new IllegalArgumentException("Result omits a locked assignment");
     }
     private static <T> Set<Long> idSet(List<T> values, ToLongFunction<T> id) {
         return values.stream().map(id::applyAsLong).collect(Collectors.toSet());
