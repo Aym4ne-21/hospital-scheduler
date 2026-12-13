@@ -360,11 +360,11 @@ class AppIntegrationTest {
         assertNull(WeekCalendarCanvas.pixelToDateTime(monday, canvasW, canvasW + 50.0, y1030));
 
         // Validation des paramètres invalides (AlgorithmSettingsController)
-        assertFalse(AlgorithmSettingsController.validateParameters("abc", "Glouton", "100", "0.95", "0.05").isEmpty());
-        assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "0", "0.95", "0.05").isEmpty());
-        assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100", "1.0", "0.05").isEmpty());
-        assertFalse(AlgorithmSettingsController.validateParameters("42", "Algorithme Génétique", "100", "0.95", "1.5").isEmpty());
-        assertEquals("", AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100.0", "0.95", "0.05"));
+        assertFalse(AlgorithmSettingsController.validateParameters("abc", "Greedy", "100", "0.95", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Simulated Annealing", "0", "0.95", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Simulated Annealing", "100", "1.0", "0.05").isEmpty());
+        assertFalse(AlgorithmSettingsController.validateParameters("42", "Genetic Algorithm", "100", "0.95", "1.5").isEmpty());
+        assertEquals("", AlgorithmSettingsController.validateParameters("42", "Simulated Annealing", "100.0", "0.95", "0.05"));
     }
 
     // [NOTE] Vérifie Tâche 2 : CRUD complet (création, modification, rechargement, suppression) Départements, Médecins et Salles.

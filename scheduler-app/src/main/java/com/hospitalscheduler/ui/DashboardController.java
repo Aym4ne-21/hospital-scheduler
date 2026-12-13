@@ -31,10 +31,10 @@ import java.util.*;
  */
 public final class DashboardController {
 
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter SHORT_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM");
-    private static final DateTimeFormatter WIN_FMT = DateTimeFormatter.ofPattern("EEE dd/MM HH:mm");
-    private static final String[] DAY_NAMES = {"Lun", "Mar", "Mer", "Jeu", "Ven"};
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter SHORT_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter WIN_FMT = DateTimeFormatter.ofPattern("EEE dd/MM HH:mm", java.util.Locale.ENGLISH);
+    private static final String[] DAY_NAMES = {"Mon", "Tue", "Wed", "Thu", "Fri"};
 
     @FXML
     private BorderPane mainLayout;
@@ -55,13 +55,12 @@ public final class DashboardController {
     private final VBox planningView = new VBox(16);
 
     // Contrôles Optimisation & Calendrier
-    private final Label dragScoreBanner = new Label("Cliquez sur un rendez-vous pour le sélectionner, glissez-déposez pour tester un déplacement.");
+    private final Label dragScoreBanner = new Label("Select an appointment, then drag it to change its time.");
     private final ComboBox<String> calendarDoctorCombo = new ComboBox<>();
     private final ComboBox<String> calendarRoomCombo = new ComboBox<>();
-    private final ComboBox<String> savedVersionsCombo = new ComboBox<>();
+    private final ComboBox<ScheduleSnapshot.Stored> savedVersionsCombo = new ComboBox<>();
     private final Map<String, Long> doctorLabelToId = new LinkedHashMap<>();
     private final Map<String, Long> roomLabelToId = new LinkedHashMap<>();
-    private final Map<String, ScheduleSnapshot.Stored> savedVersionByLabel = new LinkedHashMap<>();
     private boolean updatingCalendarCombos = false;
 
     // En-tête DB & Semaine
@@ -74,17 +73,17 @@ public final class DashboardController {
     private final Label kpiRequestsVal = new Label("0");
     private final Label kpiRequestsSub = new Label("0 OPEN");
     private final Label kpiResourcesVal = new Label("0 / 0");
-    private final Label kpiResourcesSub = new Label("Médecins / Salles");
+    private final Label kpiResourcesSub = new Label("Doctors / rooms");
     private final Label kpiPatientsVal = new Label("0");
-    private final Label kpiPatientsSub = new Label("Patients enregistrés");
+    private final Label kpiPatientsSub = new Label("Registered patients");
     private final Label kpiDatasetVal = new Label("—");
-    private final Label kpiDatasetSub = new Label("Connexion requise");
+    private final Label kpiDatasetSub = new Label("Connection required");
 
     // Graphique Vue d'ensemble (répartition des demandes Lun-Ven)
     private final BarChart<String, Number> weeklyActivityChart;
 
     // Carte bleue Hero (Dataset actif)
-    private final Label dataContextLabel = new Label("Connexion à PostgreSQL requise");
+    private final Label dataContextLabel = new Label("Connect to PostgreSQL to load hospital data");
 
     // Listes dynamiques Vue d'ensemble (Demandes + Équipe Médicale)
     private final VBox overviewRequestsContainer = new VBox(8);
@@ -92,11 +91,11 @@ public final class DashboardController {
     private final VBox overviewDoctorsContainer = new VBox(8);
 
     // Navigation latérale (vues J1-YO)
-    private final Button btnOverview = new Button("Vue d'ensemble");
-    private final Button btnData = new Button("Données & Demandes");
-    private final Button btnSettings = new Button("Optimisation");
-    private final Button btnCalendar = new Button("Planning & Calendrier");
-    private final Button btnExperiments = new Button("Expériences (Labo)");
+    private final Button btnOverview = new Button("Overview");
+    private final Button btnData = new Button("Hospital data");
+    private final Button btnSettings = new Button("Optimization");
+    private final Button btnCalendar = new Button("Timetable");
+    private final Button btnExperiments = new Button("Experiments");
 
     public DashboardController() {
         this(new HospitalDataService());
@@ -203,7 +202,7 @@ public final class DashboardController {
         VBox brandTexts = new VBox(1);
         Label brandTitle = new Label("Hospital Scheduler");
         brandTitle.getStyleClass().add("sidebar-brand-title");
-        Label brandSub = new Label("Consultations hospitalières");
+        Label brandSub = new Label("Outpatient appointments");
         brandSub.getStyleClass().add("sidebar-brand-sub");
         brandTexts.getChildren().addAll(brandTitle, brandSub);
         brandBox.getChildren().addAll(logoBadge, brandTexts);
@@ -269,7 +268,7 @@ public final class DashboardController {
         topBar.getStyleClass().add("topbar");
         topBar.setAlignment(Pos.CENTER_LEFT);
 
-        Button quickAddBtn = new Button("+ Nouvelle Demande");
+        Button quickAddBtn = new Button("+ New request");
         quickAddBtn.getStyleClass().add("btn-teal");
         quickAddBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
 
@@ -278,7 +277,7 @@ public final class DashboardController {
         weekPill.setAlignment(Pos.CENTER_LEFT);
 
         hospitalCodeField.setPrefWidth(105);
-        hospitalCodeField.setPromptText("Hôpital");
+        hospitalCodeField.setPromptText("Hospital");
 
         mondayDatePicker.setPrefWidth(128);
         mondayDatePicker.setOnAction(e -> {
@@ -287,17 +286,17 @@ public final class DashboardController {
             }
         });
 
-        Button loadWeekBtn = new Button("Charger");
+        Button loadWeekBtn = new Button("Load");
         loadWeekBtn.getStyleClass().add("btn-soft");
         loadWeekBtn.setOnAction(e -> handleLoadWeek());
 
-        Button saveWeekBtn = new Button("Sauver");
+        Button saveWeekBtn = new Button("Save");
         saveWeekBtn.getStyleClass().add("btn-primary");
         saveWeekBtn.setOnAction(e -> handleSaveWeek());
 
-        Label hospLbl = new Label("Hôpital");
+        Label hospLbl = new Label("Hospital");
         hospLbl.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #64748B;");
-        Label monLbl = new Label("Semaine");
+        Label monLbl = new Label("Week");
         monLbl.setStyle("-fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #64748B;");
 
         weekPill.getChildren().addAll(hospLbl, hospitalCodeField, monLbl, mondayDatePicker, loadWeekBtn, saveWeekBtn);
@@ -322,10 +321,10 @@ public final class DashboardController {
 
         HBox kpiRow = new HBox(16);
         kpiRow.getChildren().addAll(
-                createModernKpiCard("Demandes Actives", kpiRequestsVal, kpiRequestsSub, UiIcons.CLIPBOARD, "#0B63F6"),
-                createModernKpiCard("Médecins & Salles", kpiResourcesVal, kpiResourcesSub, UiIcons.DOCTOR, "#14B8A6"),
+                createModernKpiCard("Appointment requests", kpiRequestsVal, kpiRequestsSub, UiIcons.CLIPBOARD, "#0B63F6"),
+                createModernKpiCard("Doctors and rooms", kpiResourcesVal, kpiResourcesSub, UiIcons.DOCTOR, "#14B8A6"),
                 createModernKpiCard("Patients", kpiPatientsVal, kpiPatientsSub, UiIcons.CHECK_CIRCLE, "#7C3AED"),
-                createModernKpiCard("Qualité du planning", kpiDatasetVal, kpiDatasetSub, UiIcons.PULSE, "#F59E0B")
+                createModernKpiCard("Timetable quality", kpiDatasetVal, kpiDatasetSub, UiIcons.PULSE, "#F59E0B")
         );
 
         HBox middleRow = new HBox(18);
@@ -347,9 +346,9 @@ public final class DashboardController {
 
         bottomRow.getChildren().addAll(requestsCard, rightCard);
 
-        Label heading = new Label("Tableau de bord");
+        Label heading = new Label("Dashboard");
         heading.getStyleClass().add("page-title");
-        Label subtitle = new Label("Organisez les consultations, suivez les ressources et préparez la semaine.");
+        Label subtitle = new Label("Manage appointments, check resources and plan the week.");
         subtitle.getStyleClass().add("page-subtitle");
         overviewView.getChildren().addAll(new VBox(5, heading, subtitle, dataContextLabel), kpiRow, middleRow, bottomRow);
     }
@@ -376,9 +375,9 @@ public final class DashboardController {
         card.setPadding(new Insets(16, 18, 12, 18));
 
         VBox titles = new VBox(2);
-        Label cTitle = new Label("Rendez-vous confirmés par jour");
+        Label cTitle = new Label("Confirmed appointments by day");
         cTitle.getStyleClass().add("card-title");
-        Label cSub = new Label("Nombre de réservations confirmées dans PostgreSQL pour la semaine sélectionnée.");
+        Label cSub = new Label("Confirmed bookings stored in PostgreSQL for the selected week.");
         cSub.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #64748B;");
         titles.getChildren().addAll(cTitle, cSub);
 
@@ -393,11 +392,11 @@ public final class DashboardController {
 
         HBox header = new HBox(8);
         header.setAlignment(Pos.CENTER_LEFT);
-        Label title = new Label("Demandes de Consultation");
+        Label title = new Label("Appointment requests");
         title.getStyleClass().add("card-title");
         Region sp = new Region();
         HBox.setHgrow(sp, Priority.ALWAYS);
-        Button seeAllBtn = new Button("Voir tout →");
+        Button seeAllBtn = new Button("View all →");
         seeAllBtn.getStyleClass().add("btn-ghost-link");
         seeAllBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
         header.getChildren().addAll(title, sp, seeAllBtn);
@@ -413,11 +412,11 @@ public final class DashboardController {
 
         HBox header = new HBox(8);
         header.setAlignment(Pos.CENTER_LEFT);
-        Label title = new Label("Équipe Médicale & Disponibilités");
+        Label title = new Label("Medical team and availability");
         title.getStyleClass().add("card-title");
         Region sp = new Region();
         HBox.setHgrow(sp, Priority.ALWAYS);
-        Button seeDocsBtn = new Button("Détails →");
+        Button seeDocsBtn = new Button("Details →");
         seeDocsBtn.getStyleClass().add("btn-ghost-link");
         seeDocsBtn.setOnAction(e -> showView(dataManagementController.getRoot(), btnData));
         header.getChildren().addAll(title, sp, seeDocsBtn);
@@ -442,9 +441,9 @@ public final class DashboardController {
         planningView.setPadding(new Insets(20, 26, 26, 26));
 
         VBox headerBox = new VBox(3);
-        Label title = new Label("Planning Hebdomadaire & Calendrier");
+        Label title = new Label("Weekly timetable");
         title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Visualisez les consultations planifiées, filtrez par médecin ou par salle et sauvegardez vos versions.");
+        Label subtitle = new Label("View appointments, filter by doctor or room, and save or load a timetable.");
         subtitle.getStyleClass().add("page-subtitle");
         headerBox.getChildren().addAll(title, subtitle);
 
@@ -453,30 +452,43 @@ public final class DashboardController {
         toolbarCard.getStyleClass().add("card");
         toolbarCard.setPadding(new Insets(16, 18, 16, 18));
 
-        Button runBtn = new Button("Lancer Optimisation");
+        Button runBtn = new Button("Run optimization");
         runBtn.getStyleClass().add("btn-primary");
         runBtn.setOnAction(e -> handleRunOptimization());
 
-        Button saveCandBtn = new Button("Sauver Candidat");
+        Button saveCandBtn = new Button("Save candidate");
         saveCandBtn.getStyleClass().add("btn-success");
         saveCandBtn.setOnAction(e -> handleSaveCandidate());
-        Button confirmBtn = new Button("Confirmer");
+        Button confirmBtn = new Button("Confirm timetable");
         confirmBtn.getStyleClass().add("btn-primary");
         confirmBtn.setOnAction(e -> handleConfirmCandidate());
 
-        savedVersionsCombo.setPromptText("Versions sauvegardées...");
-        savedVersionsCombo.setPrefWidth(240);
+        savedVersionsCombo.setPromptText("Choose a saved schedule...");
+        savedVersionsCombo.setPrefWidth(430);
+        savedVersionsCombo.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(ScheduleSnapshot.Stored version) {
+                if (version == null) return "";
+                String name = version.snapshot().algorithm().code().equals("manual.v1")
+                        ? "Manual edit" : version.snapshot().algorithm().name();
+                return name + " · " + version.createdAt().atZone(dataService.getCurrentWeek().hospital().timeZone())
+                        .format(DateTimeFormatter.ofPattern("dd MMM HH:mm:ss", Locale.ENGLISH))
+                        + " · " + version.status() + " · #" + version.id();
+            }
+            @Override public ScheduleSnapshot.Stored fromString(String value) { return null; }
+        });
+        savedVersionsCombo.setId("saved-schedules");
 
-        Button loadCandBtn = new Button("Charger Version");
+        Button loadCandBtn = new Button("Load schedule");
+        loadCandBtn.setId("load-schedule");
         loadCandBtn.getStyleClass().add("btn-soft");
         loadCandBtn.setOnAction(e -> handleLoadCandidate());
 
         FlowPane actionRow = new FlowPane(10, 8);
         actionRow.setAlignment(Pos.CENTER_LEFT);
-        actionRow.getChildren().addAll(runBtn, saveCandBtn, confirmBtn, new Label("Historique :"), savedVersionsCombo, loadCandBtn);
+        actionRow.getChildren().addAll(runBtn, saveCandBtn, confirmBtn, new Label("Saved schedules:"), savedVersionsCombo, loadCandBtn);
 
         // Barre de filtres + légende
-        Button allBtn = new Button("Vue Globale");
+        Button allBtn = new Button("Show all");
         allBtn.getStyleClass().add("btn-soft");
         allBtn.setOnAction(e -> {
             updatingCalendarCombos = true;
@@ -486,7 +498,7 @@ public final class DashboardController {
             calendarCanvas.setViewAll();
         });
 
-        calendarDoctorCombo.setPromptText("Filtrer par médecin...");
+        calendarDoctorCombo.setPromptText("Filter by doctor...");
         calendarDoctorCombo.setPrefWidth(210);
         calendarDoctorCombo.setOnAction(e -> {
             if (updatingCalendarCombos) return;
@@ -499,7 +511,7 @@ public final class DashboardController {
             }
         });
 
-        calendarRoomCombo.setPromptText("Filtrer par salle...");
+        calendarRoomCombo.setPromptText("Filter by room...");
         calendarRoomCombo.setPrefWidth(210);
         calendarRoomCombo.setOnAction(e -> {
             if (updatingCalendarCombos) return;
@@ -516,8 +528,8 @@ public final class DashboardController {
         filterRow.setAlignment(Pos.CENTER_LEFT);
         filterRow.getChildren().addAll(
                 allBtn,
-                new Label("Médecin :"), calendarDoctorCombo,
-                new Label("Salle :"), calendarRoomCombo
+                new Label("Doctor:"), calendarDoctorCombo,
+                new Label("Room:"), calendarRoomCombo
         );
 
         HBox legendRow = new HBox(10);
@@ -526,27 +538,19 @@ public final class DashboardController {
                 createLegendPill("URGENT", "badge-urgent"),
                 createLegendPill("PRIORITY", "badge-priority"),
                 createLegendPill("ROUTINE", "badge-routine"),
-                createLegendPill("! CONFLIT (cadre rouge)", "badge-urgent")
+                createLegendPill("! CONFLICT (red border)", "badge-urgent")
         );
 
         // Barre Démo Staff : Verrouillage, Absence Médecin, Arrivée Urgente, Impression Fiche Patient
-        Button lockToggleBtn = new Button("Verrouiller / Déverrouiller");
+        Button lockToggleBtn = new Button("Lock / unlock");
         lockToggleBtn.getStyleClass().add("btn-soft");
         lockToggleBtn.setOnAction(e -> handleToggleLockSelected());
 
-        Button absenceBtn = new Button("Simuler Absence Médecin");
-        absenceBtn.getStyleClass().add("btn-amber");
-        absenceBtn.setOnAction(e -> handleSimulateDoctorAbsence());
-
-        Button urgentBtn = new Button("Arrivée Urgente");
-        urgentBtn.getStyleClass().add("btn-danger");
-        urgentBtn.setOnAction(e -> handleSimulateUrgentArrival());
-
-        Button printSlipBtn = new Button("Imprimer Fiche Patient");
+        Button printSlipBtn = new Button("Print appointment slip");
         printSlipBtn.getStyleClass().add("btn-teal");
         printSlipBtn.setOnAction(e -> handlePrintSelectedSlip());
 
-        FlowPane staffDemoRow = new FlowPane(10, 8, lockToggleBtn, absenceBtn, urgentBtn, printSlipBtn);
+        FlowPane staffDemoRow = new FlowPane(10, 8, lockToggleBtn, printSlipBtn);
         staffDemoRow.setAlignment(Pos.CENTER_LEFT);
 
         dragScoreBanner.setWrapText(true);
@@ -558,9 +562,9 @@ public final class DashboardController {
         calendarCanvas.setOnAppointmentSelected(appt -> {
             if (appt != null) {
                 boolean locked = dataService.isLocked(appt.getRequest().getId());
-                dragScoreBanner.setText("Sélectionné : " + appt.getRequest().getPatient().getName()
+                dragScoreBanner.setText("Selected: " + appt.getRequest().getPatient().getName()
                         + " (" + appt.getDoctor().getName() + " • " + appt.getRoom().getName() + ") "
-                        + (locked ? "[VERROUILLÉ]" : "[Déplaçable par glisser-déposer]"));
+                        + (locked ? "[LOCKED]" : "[Drag to move]"));
             }
         });
         calendarCanvas.setOnAppointmentDropped((appt, targetStart) -> handleAppointmentDrop(appt, targetStart));
@@ -599,40 +603,47 @@ public final class DashboardController {
     private void handleConfirmCandidate() {
         try {
             var stored = dataService.confirmCurrentCandidate();
-            setFeedback("Planning confirmé : " + stored.snapshot().code(), false);
+            setFeedback("Timetable confirmed: " + stored.snapshot().code(), false);
         } catch (RuntimeException error) {
-            showAlert(Alert.AlertType.ERROR, "Confirmation impossible", error.getMessage());
+            showAlert(Alert.AlertType.ERROR, "Could not confirm timetable", error.getMessage());
         }
     }
 
     private void handleSaveCandidate() {
         if (dataService.getCurrentResult() == null) {
-            showAlert(Alert.AlertType.INFORMATION, "Aucun planning", "Lancez d'abord une optimisation avant de sauvegarder un candidat.");
+            showAlert(Alert.AlertType.INFORMATION, "No timetable", "Run an algorithm before saving a candidate.");
             return;
         }
         try {
             String code = "SCH-" + java.util.UUID.randomUUID();
             dataService.saveCompletedRun(code);
-            setFeedback("Planning candidat sauvegardé : " + code, false);
+            setFeedback("Candidate saved: " + code, false);
         } catch (RuntimeException ex) {
-            showAlert(Alert.AlertType.ERROR, "Erreur de sauvegarde", ex.getMessage());
-            setFeedback("Erreur sauvegarde candidat : " + ex.getMessage(), true);
+            showAlert(Alert.AlertType.ERROR, "Could not save", ex.getMessage());
+            setFeedback("Could not save candidate: " + ex.getMessage(), true);
         }
     }
 
     // [NOTE] Recharge la version candidate sélectionnée dans la liste déroulante pour l'afficher sur le calendrier.
     private void handleLoadCandidate() {
-        String sel = savedVersionsCombo.getValue();
-        if (sel == null || !savedVersionByLabel.containsKey(sel)) {
-            setFeedback("Sélectionnez une version sauvegardée à charger.", true);
+        var selected = savedVersionsCombo.getValue();
+        if (selected == null) {
+            setFeedback("Select a saved schedule first.", true);
             return;
         }
         try {
-            dataService.loadSavedSchedule(savedVersionByLabel.get(sel));
-            setFeedback("Version chargée : " + sel, false);
+            // Ignore queued progress/completion events from the previous run before replacing its timetable.
+            liveRunController.cancelForScheduleChange();
+            dataService.loadSavedSchedule(selected);
+            refreshCalendarView(dataService.getCurrentWeek());
+            String message = "Loaded schedule #" + selected.id() + " · "
+                    + dataService.getCurrentSchedule().getAppointments().size() + " appointments · "
+                    + dataService.getCurrentFitness().hardViolations() + " conflicts";
+            dragScoreBanner.setText(message);
+            setFeedback(message, false);
         } catch (RuntimeException ex) {
-            showAlert(Alert.AlertType.ERROR, "Erreur de chargement", ex.getMessage());
-            setFeedback("Erreur chargement version : " + ex.getMessage(), true);
+            showAlert(Alert.AlertType.ERROR, "Could not load schedule", ex.getMessage());
+            setFeedback("Could not load schedule: " + ex.getMessage(), true);
         }
     }
 
@@ -650,7 +661,7 @@ public final class DashboardController {
             FitnessBreakdown after = outcome.after();
             String msg = String.format(
                     Locale.US,
-                    "Déplacement %s → %s | Violations : %d → %d | Coût souple : %.2f → %.2f",
+                    "Moved %s → %s | Conflicts: %d → %d | Cost: %.2f → %.2f",
                     appt.getRequest().getPatient().getName(),
                     targetStart.format(WIN_FMT),
                     before.hardViolations(), after.hardViolations(),
@@ -658,7 +669,7 @@ public final class DashboardController {
             dragScoreBanner.setText(msg);
             setFeedback(msg, after.hardViolations() > 0);
         } catch (RuntimeException ex) {
-            dragScoreBanner.setText("Déplacement impossible : " + ex.getMessage());
+            dragScoreBanner.setText("Could not move appointment: " + ex.getMessage());
             setFeedback(ex.getMessage(), true);
         }
     }
@@ -667,160 +678,22 @@ public final class DashboardController {
     private void handleToggleLockSelected() {
         com.hospitalscheduler.model.Appointment sel = calendarCanvas.getSelectedAppointment();
         if (sel == null) {
-            showAlert(Alert.AlertType.INFORMATION, "Aucun rendez-vous sélectionné",
-                    "Cliquez d'abord sur un rendez-vous dans le calendrier pour le verrouiller ou le déverrouiller.");
+            showAlert(Alert.AlertType.INFORMATION, "No appointment selected",
+                    "Select an appointment in the timetable to lock or unlock it.");
             return;
         }
         boolean nowLocked = dataService.toggleLock(sel.getRequest().getId());
-        String state = nowLocked ? "verrouillé (protégé lors des replanifications)" : "déverrouillé";
-        String msg = "Rendez-vous de " + sel.getRequest().getPatient().getName() + " " + state + ".";
+        String state = nowLocked ? "locked (kept in place during optimization)" : "unlocked";
+        String msg = "Appointment for " + sel.getRequest().getPatient().getName() + " " + state + ".";
         dragScoreBanner.setText(msg);
         setFeedback(msg, false);
-    }
-
-    // [NOTE] Ouvre une boîte de dialogue pour déclarer l'absence d'un médecin et replanifier en préservant les verrous.
-    private void handleSimulateDoctorAbsence() {
-        HospitalWeek week = dataService.getCurrentWeek();
-        if (week == null || dataService.getCurrentSchedule().getAppointments().isEmpty()) {
-            showAlert(Alert.AlertType.INFORMATION, "Aucun planning",
-                    "Lancez d'abord une optimisation avant de simuler une absence médecin.");
-            return;
-        }
-
-        Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Simuler une Absence Médecin");
-        dialog.setHeaderText("Déclarez un médecin absent sur un jour pour replanifier en conservant les verrous.");
-
-        ComboBox<String> docCombo = new ComboBox<>();
-        Map<String, String> labelToCode = new LinkedHashMap<>();
-        for (HospitalWeek.Doctor d : week.doctors()) {
-            String lbl = d.displayName() + " (" + d.code() + ")";
-            labelToCode.put(lbl, d.code());
-            docCombo.getItems().add(lbl);
-        }
-        if (!docCombo.getItems().isEmpty()) docCombo.setValue(docCombo.getItems().get(0));
-
-        ComboBox<String> dayCombo = new ComboBox<>();
-        dayCombo.getItems().addAll("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi");
-        dayCombo.setValue("Lundi");
-
-        GridPane grid = new GridPane();
-        grid.setHgap(12);
-        grid.setVgap(10);
-        grid.setPadding(new Insets(14));
-        grid.add(new Label("Médecin absent :"), 0, 0);
-        grid.add(docCombo, 1, 0);
-        grid.add(new Label("Jour d'absence :"), 0, 1);
-        grid.add(dayCombo, 1, 1);
-
-        dialog.getDialogPane().setContent(grid);
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-
-        Optional<ButtonType> choice = dialog.showAndWait();
-        if (choice.isPresent() && choice.get() == ButtonType.OK && docCombo.getValue() != null) {
-            try {
-                String docCode = labelToCode.get(docCombo.getValue());
-                int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
-                var config = algorithmSettingsController.buildOptimizationConfiguration(
-                        algorithmSettingsController.buildAlgorithmMetadata().code());
-                var optimizer = dataService.getOptimizerRegistry().create(config.algorithmId(), week.startsOn(), config.engineConfigJson());
-                var evaluator = algorithmSettingsController.buildFitnessEvaluator();
-                replanInBackground(() -> dataService.rescheduleDoctorAbsence(docCode, dayIdx, optimizer,
-                        config.parameters(), evaluator, config.stoppingPolicy(), config));
-            } catch (RuntimeException ex) {
-                showAlert(Alert.AlertType.ERROR, "Erreur de replanification", ex.getMessage());
-            }
-        }
-    }
-
-    // [NOTE] Ouvre une boîte de dialogue pour insérer une arrivée urgente et replanifier en préservant les verrous.
-    private void handleSimulateUrgentArrival() {
-        HospitalWeek week = dataService.getCurrentWeek();
-        if (week == null || dataService.getCurrentSchedule().getAppointments().isEmpty()) {
-            showAlert(Alert.AlertType.INFORMATION, "Aucun planning",
-                    "Lancez d'abord une optimisation avant d'ajouter une arrivée urgente.");
-            return;
-        }
-
-        Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Insérer une Arrivée Urgente");
-        dialog.setHeaderText("Ajoute une consultation URGENT et replanifie en conservant les rendez-vous verrouillés.");
-
-        TextField nameField = new TextField("Patient Urgence");
-        ComboBox<String> specCombo = new ComboBox<>();
-        for (HospitalWeek.Specialty s : week.specialties()) {
-            specCombo.getItems().add(s.code());
-        }
-        if (!specCombo.getItems().isEmpty()) specCombo.setValue(specCombo.getItems().get(0));
-
-        ComboBox<Integer> durCombo = new ComboBox<>();
-        durCombo.getItems().addAll(15, 30, 45, 60);
-        durCombo.setValue(30);
-
-        ComboBox<String> dayCombo = new ComboBox<>();
-        dayCombo.getItems().addAll("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi");
-        dayCombo.setValue("Lundi");
-
-        GridPane grid = new GridPane();
-        grid.setHgap(12);
-        grid.setVgap(10);
-        grid.setPadding(new Insets(14));
-        grid.add(new Label("Nom du patient :"), 0, 0);
-        grid.add(nameField, 1, 0);
-        grid.add(new Label("Spécialité :"), 0, 1);
-        grid.add(specCombo, 1, 1);
-        grid.add(new Label("Durée (min) :"), 0, 2);
-        grid.add(durCombo, 1, 2);
-        grid.add(new Label("Jour souhaité :"), 0, 3);
-        grid.add(dayCombo, 1, 3);
-
-        dialog.getDialogPane().setContent(grid);
-        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-
-        Optional<ButtonType> choice = dialog.showAndWait();
-        if (choice.isPresent() && choice.get() == ButtonType.OK) {
-            try {
-                int dayIdx = Math.max(0, dayCombo.getSelectionModel().getSelectedIndex());
-                var config = algorithmSettingsController.buildOptimizationConfiguration(
-                        algorithmSettingsController.buildAlgorithmMetadata().code());
-                var optimizer = dataService.getOptimizerRegistry().create(config.algorithmId(), week.startsOn(), config.engineConfigJson());
-                var evaluator = algorithmSettingsController.buildFitnessEvaluator();
-                String patient = nameField.getText(); String specialty = specCombo.getValue(); int duration = durCombo.getValue();
-                replanInBackground(() -> dataService.rescheduleUrgentArrival(patient, specialty, duration, dayIdx, optimizer,
-                        config.parameters(), evaluator, config.stoppingPolicy(), config));
-            } catch (RuntimeException ex) {
-                showAlert(Alert.AlertType.ERROR, "Erreur d'arrivée urgente", ex.getMessage());
-            }
-        }
-    }
-
-    // [NOTE] Imprime la fiche de convocation du rendez-vous sélectionné via javafx.print.PrinterJob.
-    private void replanInBackground(java.util.concurrent.Callable<HospitalDataService.RescheduleOutcome> action) {
-        var before = dataService.editorSnapshot();
-        mainLayout.setDisable(true);
-        setFeedback("Replanification en cours…", false);
-        javafx.concurrent.Task<HospitalDataService.RescheduleOutcome> task = new javafx.concurrent.Task<>() {
-            @Override protected HospitalDataService.RescheduleOutcome call() throws Exception { return action.call(); }
-        };
-        task.setOnSucceeded(e -> {
-            mainLayout.setDisable(false);
-            var result = task.getValue();
-            String message = result.changedBookings() + " rendez-vous modifiés · " + result.preservedLocks()
-                    + " verrous conservés · " + result.result().bestFitness().hardViolations() + " conflits";
-            dragScoreBanner.setText(message); setFeedback(message, result.result().bestFitness().hardViolations() > 0);
-        });
-        task.setOnFailed(e -> {
-            mainLayout.setDisable(false); dataService.restoreEditor(before);
-            showAlert(Alert.AlertType.ERROR, "Replanification impossible", task.getException().getMessage());
-        });
-        Thread worker = new Thread(task, "rescheduling"); worker.setDaemon(true); worker.start();
     }
 
     private void handlePrintSelectedSlip() {
         com.hospitalscheduler.model.Appointment sel = calendarCanvas.getSelectedAppointment();
         if (sel == null) {
-            showAlert(Alert.AlertType.INFORMATION, "Aucun rendez-vous sélectionné",
-                    "Cliquez d'abord sur un rendez-vous dans le calendrier pour imprimer sa fiche patient.");
+            showAlert(Alert.AlertType.INFORMATION, "No appointment selected",
+                    "Select an appointment in the timetable to print its slip.");
             return;
         }
         boolean locked = dataService.isLocked(sel.getRequest().getId());
@@ -830,9 +703,9 @@ public final class DashboardController {
                 sel,
                 locked);
         if (printed) {
-            setFeedback("Fiche patient envoyée à l'imprimante : " + sel.getRequest().getPatient().getName(), false);
+            setFeedback("Appointment slip sent to printer: " + sel.getRequest().getPatient().getName(), false);
         } else {
-            setFeedback("Impression annulée ou aucune imprimante disponible.", false);
+            setFeedback("Printing cancelled or no printer available.", false);
         }
     }
 
@@ -841,30 +714,30 @@ public final class DashboardController {
     // [NOTE] Ouvre la fenêtre de connexion PostgreSQL (URL JDBC, user, password) ou bascule en Mode Mémoire.
     public void connectOnStartup() {
         try { connectDatabase(new DatabaseProfiles().startup(), null); }
-        catch(RuntimeException error) { setFeedback("Configurez une connexion PostgreSQL : " + error.getMessage(), true); }
+        catch(RuntimeException error) { setFeedback("Configure a PostgreSQL connection: " + error.getMessage(), true); }
     }
 
     private void connectDatabase(DatabaseConfig config, DatabaseProfiles.Profile profile) {
-        setFeedback("Connexion à " + config.displayName() + "…", false);
+        setFeedback("Connecting to " + config.displayName() + "…", false);
         var task = new javafx.concurrent.Task<Void>() {
             @Override protected Void call() throws Exception { dataService.connectToPostgres(config); return null; }
         };
         task.setOnSucceeded(e -> {
             try { if(profile != null) new DatabaseProfiles().save(profile,config); }
-            catch(java.io.IOException error) { setFeedback("Connecté ; impossible de mémoriser le profil.",true); return; }
+            catch(java.io.IOException error) { setFeedback("Connected, but could not save the connection profile.",true); return; }
             refreshAllBindings();
-            setFeedback("Connecté à " + config.displayName() + ". Données chargées depuis la base.", false);
+            setFeedback("Connected to " + config.displayName() + ". Data loaded from the database.", false);
         });
-        task.setOnFailed(e -> setFeedback("Connexion impossible. Vérifiez le profil PostgreSQL : " + task.getException().getMessage(),true));
+        task.setOnFailed(e -> setFeedback("Connection failed. Check the PostgreSQL profile: " + task.getException().getMessage(),true));
         Thread worker = new Thread(task,"database-connection");worker.setDaemon(true);worker.start();
     }
 
     private void showDatabaseDialog() {
         var profiles = new DatabaseProfiles();
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle("Base de données");
-        dialog.setHeaderText("Choisissez PostgreSQL local ou Supabase. Chaque profil conserve ses paramètres.");
-        ButtonType connect = new ButtonType("Connecter",ButtonBar.ButtonData.OK_DONE);
+        dialog.setTitle("Database");
+        dialog.setHeaderText("Choose local PostgreSQL or Supabase. Each profile keeps its connection settings.");
+        ButtonType connect = new ButtonType("Connect",ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(connect,ButtonType.CANCEL);
         ComboBox<DatabaseProfiles.Profile> choice = new ComboBox<>();
         choice.getItems().setAll(DatabaseProfiles.Profile.values());choice.setValue(profiles.active());
@@ -875,18 +748,18 @@ public final class DashboardController {
             url.setText(choice.getValue()==DatabaseProfiles.Profile.SUPABASE&&!profiles.configured(choice.getValue())?"":config.getJdbcUrl());
             user.setText(choice.getValue()==DatabaseProfiles.Profile.SUPABASE&&!profiles.configured(choice.getValue())?"postgres":config.getUser());
             password.setText(config.getPassword());
-            url.setPromptText("jdbc:postgresql://hôte:5432/postgres");
+            url.setPromptText("jdbc:postgresql://host:5432/postgres");
         };
         choice.setOnAction(e->fill.run());fill.run();
         GridPane grid=new GridPane();grid.setHgap(12);grid.setVgap(12);grid.setPadding(new Insets(16));
-        grid.addRow(0,new Label("Profil"),choice);grid.addRow(1,new Label("Connexion PostgreSQL"),url);
-        grid.addRow(2,new Label("Utilisateur"),user);grid.addRow(3,new Label("Mot de passe"),password);
-        Label help=new Label("Supabase : copiez la connexion directe ou Session pooler depuis Connect. SSL est activé pour ce profil.");
+        grid.addRow(0,new Label("Profile"),choice);grid.addRow(1,new Label("PostgreSQL connection"),url);
+        grid.addRow(2,new Label("Username"),user);grid.addRow(3,new Label("Password"),password);
+        Label help=new Label("Supabase: copy the direct or session pooler connection from Connect. SSL is enabled for this profile.");
         help.setWrapText(true);help.setMaxWidth(520);grid.add(help,1,4);
         dialog.getDialogPane().setContent(grid);
         if(dialog.showAndWait().orElse(ButtonType.CANCEL)==connect) {
             try {
-                if(url.getText().isBlank())throw new IllegalArgumentException("Renseignez l'adresse PostgreSQL.");
+                if(url.getText().isBlank())throw new IllegalArgumentException("Enter the PostgreSQL address.");
                 connectDatabase(new DatabaseConfig(url.getText(),user.getText(),password.getText(),choice.getValue()==DatabaseProfiles.Profile.SUPABASE),choice.getValue());
             } catch(RuntimeException error) { setFeedback(error.getMessage(),true); }
         }
@@ -898,20 +771,20 @@ public final class DashboardController {
         LocalDate monday = DemoInstanceFactory.ensureMonday(mondayDatePicker.getValue());
         mondayDatePicker.setValue(monday);
         if (code.isEmpty()) {
-            setFeedback("Saisissez un code hôpital (ex: HOSPITAL).", true);
+            setFeedback("Enter a hospital code (e.g. HOSPITAL).", true);
             return;
         }
         try {
             boolean found = dataService.loadWeekFromRepository(code, monday);
             if (found) {
-                setFeedback("Semaine chargée (" + code + " / " + monday.format(DATE_FMT) + ").", false);
+                setFeedback("Week loaded (" + code + " / " + monday.format(DATE_FMT) + ").", false);
             } else {
-                showAlert(Alert.AlertType.INFORMATION, "Semaine introuvable",
-                        "Aucun hôpital '" + code + "' trouvé pour le lundi " + monday + ".");
+                showAlert(Alert.AlertType.INFORMATION, "Week not found",
+                        "No hospital '" + code + "' found for the week starting " + monday + ".");
             }
         } catch (RuntimeException ex) {
-            showAlert(Alert.AlertType.ERROR, "Erreur de chargement DB", ex.getMessage());
-            setFeedback("Erreur chargement : " + ex.getMessage(), true);
+            showAlert(Alert.AlertType.ERROR, "Could not load database records", ex.getMessage());
+            setFeedback("Could not load: " + ex.getMessage(), true);
         }
     }
 
@@ -919,10 +792,10 @@ public final class DashboardController {
     private void handleSaveWeek() {
         try {
             dataService.saveCurrentWeekToRepository();
-            setFeedback("Semaine sauvegardée (" + (dataService.isPostgresConnected() ? "PostgreSQL" : "Mémoire") + ").", false);
+            setFeedback("Week saved (" + (dataService.isPostgresConnected() ? "PostgreSQL" : "Memory") + ").", false);
         } catch (RuntimeException ex) {
-            showAlert(Alert.AlertType.ERROR, "Erreur de sauvegarde DB", ex.getMessage());
-            setFeedback("Erreur sauvegarde : " + ex.getMessage(), true);
+            showAlert(Alert.AlertType.ERROR, "Could not save to database", ex.getMessage());
+            setFeedback("Could not save: " + ex.getMessage(), true);
         }
     }
 
@@ -941,7 +814,7 @@ public final class DashboardController {
             dbModeBadge.setText("● " + dataService.getActiveDbConfig().displayName());
             dbModeBadge.getStyleClass().add("badge-db-on");
         } else {
-            dbModeBadge.setText("● Non connecté");
+            dbModeBadge.setText("● Disconnected");
             dbModeBadge.getStyleClass().add("badge-db-off");
         }
 
@@ -958,19 +831,19 @@ public final class DashboardController {
             }
 
             kpiRequestsVal.setText(String.valueOf(totalReqs));
-            kpiRequestsSub.setText(openCount + " OPEN • " + urgentCount + " urgente(s)");
+            kpiRequestsSub.setText(openCount + " OPEN • " + urgentCount + " urgent");
 
             kpiResourcesVal.setText(week.doctors().size() + " / " + week.rooms().size());
-            kpiResourcesSub.setText(week.doctors().size() + " médecins • " + week.rooms().size() + " salles");
+            kpiResourcesSub.setText(week.doctors().size() + " doctors • " + week.rooms().size() + " rooms");
 
             kpiPatientsVal.setText(String.valueOf(week.patients().size()));
-            kpiPatientsSub.setText(week.specialties().size() + " spécialités • " + week.equipment().size() + " équipements");
+            kpiPatientsSub.setText(week.specialties().size() + " specialties • " + week.equipment().size() + " equipment types");
 
-            kpiDatasetVal.setText(dataService.getCurrentFitness() == null ? "À planifier" : dataService.getCurrentFitness().hardViolations() == 0 ? "Sans conflit" : dataService.getCurrentFitness().hardViolations() + " conflits");
-            kpiDatasetSub.setText(dataService.getLockedRequestIds().size() + " rendez-vous verrouillés");
+            kpiDatasetVal.setText(dataService.getCurrentFitness() == null ? "Needs scheduling" : dataService.getCurrentFitness().hardViolations() == 0 ? "No conflicts" : dataService.getCurrentFitness().hardViolations() + " conflicts");
+            kpiDatasetSub.setText(dataService.getLockedRequestIds().size() + " locked appointments");
 
-            dataContextLabel.setText(week.hospital().name() + " · " + week.hospital().code() + " · semaine du " + week.startsOn()
-                    + (dataService.isPostgresConnected() ? " · données PostgreSQL" : " · aucune base connectée"));
+            dataContextLabel.setText(week.hospital().name() + " · " + week.hospital().code() + " · week starting " + week.startsOn()
+                    + (dataService.isPostgresConnected() ? " · PostgreSQL data" : " · no database connected"));
         }
 
         refreshOverviewChart(week);
@@ -984,35 +857,28 @@ public final class DashboardController {
         if (week == null) return;
         OptimizationProblem problem = dataService.getCurrentProblem();
 
+        String selectedDoctor = calendarDoctorCombo.getValue();
+        String selectedRoom = calendarRoomCombo.getValue();
+        var selectedVersion = savedVersionsCombo.getValue();
         updatingCalendarCombos = true;
         doctorLabelToId.clear();
-        calendarDoctorCombo.getItems().clear();
-        if (problem != null) {
-            for (com.hospitalscheduler.model.Doctor doc : problem.getDoctors()) {
-                String lbl = doc.getName() + " (" + doc.getSpecialty() + ")";
-                doctorLabelToId.put(lbl, doc.getId());
-                calendarDoctorCombo.getItems().add(lbl);
-            }
-        }
-
         roomLabelToId.clear();
-        calendarRoomCombo.getItems().clear();
         if (problem != null) {
-            for (com.hospitalscheduler.model.Room rm : problem.getRooms()) {
-                String lbl = rm.getName();
-                roomLabelToId.put(lbl, rm.getId());
-                calendarRoomCombo.getItems().add(lbl);
-            }
+            for (var doctor : problem.getDoctors())
+                doctorLabelToId.put(doctor.getName() + " (" + doctor.getSpecialty() + ")", doctor.getId());
+            for (var room : problem.getRooms()) roomLabelToId.put(room.getName(), room.getId());
         }
-
-        savedVersionByLabel.clear();
-        savedVersionsCombo.getItems().clear();
-        for (ScheduleSnapshot.Stored st : dataService.getSavedSchedules()) {
-            String lbl = st.snapshot().code() + " (" + st.snapshot().algorithm().name() + ")";
-            savedVersionByLabel.put(lbl, st);
-            savedVersionsCombo.getItems().add(lbl);
-        }
+        calendarDoctorCombo.getItems().setAll(doctorLabelToId.keySet());
+        calendarRoomCombo.getItems().setAll(roomLabelToId.keySet());
+        if (doctorLabelToId.containsKey(selectedDoctor)) calendarDoctorCombo.setValue(selectedDoctor);
+        if (roomLabelToId.containsKey(selectedRoom)) calendarRoomCombo.setValue(selectedRoom);
+        savedVersionsCombo.getItems().setAll(dataService.getSavedSchedules());
+        if (selectedVersion != null) savedVersionsCombo.getItems().stream()
+                .filter(v -> v.id() == selectedVersion.id()).findFirst().ifPresent(savedVersionsCombo::setValue);
         updatingCalendarCombos = false;
+        if (calendarDoctorCombo.getValue() != null) calendarCanvas.setFilterDoctor(doctorLabelToId.get(calendarDoctorCombo.getValue()));
+        else if (calendarRoomCombo.getValue() != null) calendarCanvas.setFilterRoom(roomLabelToId.get(calendarRoomCombo.getValue()));
+        else calendarCanvas.setViewAll();
 
         calendarCanvas.setLockedRequestIds(dataService.getLockedRequestIds());
         calendarCanvas.setWeekContext(
@@ -1029,21 +895,21 @@ public final class DashboardController {
 
         var counts = dataService.confirmedAppointmentsByDay();
         XYChart.Series<String,Number> series = new XYChart.Series<>();
-        series.setName("Rendez-vous confirmés");
+        series.setName("Confirmed appointments");
         for(int i=0;i<5;i++) {
             var point = new XYChart.Data<String,Number>(DAY_NAMES[i],counts.get(i));
             final int count=counts.get(i);
-            point.nodeProperty().addListener((o,old,node)->{if(node!=null)Tooltip.install(node,new Tooltip(count + " rendez-vous confirmés"));});
+            point.nodeProperty().addListener((o,old,node)->{if(node!=null)Tooltip.install(node,new Tooltip(count + " confirmed appointments"));});
             series.getData().add(point);
         }
         weeklyActivityChart.getData().add(series);
     }
 
-    // [NOTE] Remplit la carte "Demandes de Consultation" de la Vue d'ensemble avec les demandes réelles et leurs badges d'urgence.
+    // [NOTE] Remplit la carte "Appointment requests" de la Vue d'ensemble avec les demandes réelles et leurs badges d'urgence.
     private void refreshOverviewRequestsList(HospitalWeek week) {
         overviewRequestsContainer.getChildren().clear();
         if (week == null || week.requests().isEmpty()) {
-            Label empty = new Label("Aucune demande de consultation pour cette semaine.");
+            Label empty = new Label("No appointment requests for this week.");
             empty.setStyle("-fx-text-fill: #94A3B8; -fx-font-style: italic; -fx-padding: 12 0;");
             overviewRequestsContainer.getChildren().add(empty);
             return;
@@ -1078,7 +944,7 @@ public final class DashboardController {
             Region sp = new Region();
             HBox.setHgrow(sp, Priority.ALWAYS);
 
-            Label winLbl = new Label("Disponible : " + winStr);
+            Label winLbl = new Label("Available: " + winStr);
             winLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #475569;");
 
             Label urgBadge = new Label(req.urgency().name());
@@ -1095,13 +961,13 @@ public final class DashboardController {
         }
 
         if (week.requests().size() > maxShown) {
-            Label more = new Label("+ " + (week.requests().size() - maxShown) + " autres demandes (cliquez 'Voir tout →')");
+            Label more = new Label("+ " + (week.requests().size() - maxShown) + " more requests (click 'View all →')");
             more.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B; -fx-padding: 4 0 0 4;");
             overviewRequestsContainer.getChildren().add(more);
         }
     }
 
-    // [NOTE] Remplit la carte "Équipe Médicale & Disponibilités" avec les médecins réels et leurs pauses/absences.
+    // [NOTE] Remplit la carte "Medical team and availability" avec les médecins réels et leurs pauses/absences.
     private void refreshOverviewDoctors(HospitalWeek week) {
         overviewAlertsContainer.getChildren().clear();
         overviewDoctorsContainer.getChildren().clear();
@@ -1116,9 +982,9 @@ public final class DashboardController {
         infoBox.setStyle("-fx-background-color: #F8FAFC; -fx-border-color: #E2E8F0; -fx-border-radius: 6px; -fx-padding: 9 12; -fx-background-radius: 6px;");
         StackPane iconWrap = new StackPane(UiIcons.icon(UiIcons.PULSE, 16, "#0F766E"));
         VBox texts = new VBox(1);
-        Label h = new Label(week.requests().size() + " demande(s) et " + week.doctors().size() + " médecin(s) chargés");
+        Label h = new Label(week.requests().size() + " requests and " + week.doctors().size() + " doctors loaded");
         h.setStyle("-fx-font-weight: bold; -fx-font-size: 12px; -fx-text-fill: #0F766E;");
-        Label d = new Label(absences + " absence(s) médecin déclarée(s) sur la semaine • " + week.rooms().size() + " salle(s) disponible(s).");
+        Label d = new Label(absences + " doctor absences this week • " + week.rooms().size() + " rooms available.");
         d.setStyle("-fx-font-size: 11px; -fx-text-fill: #334155;");
         texts.getChildren().addAll(h, d);
         infoBox.getChildren().addAll(iconWrap, texts);
@@ -1141,7 +1007,7 @@ public final class DashboardController {
             Label nameLbl = new Label(doc.displayName());
             nameLbl.setStyle("-fx-font-weight: bold; -fx-font-size: 12.5px; -fx-text-fill: #0F172A;");
             Label specLbl = new Label(String.join(", ", doc.specialtyCodes())
-                    + " • " + doc.breaks().size() + " pauses • " + doc.absences().size() + " abs.");
+                    + " • " + doc.breaks().size() + " breaks • " + doc.absences().size() + " abs.");
             specLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748B;");
             info.getChildren().addAll(nameLbl, specLbl);
 

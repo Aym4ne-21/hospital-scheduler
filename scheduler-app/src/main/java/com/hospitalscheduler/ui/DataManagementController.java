@@ -33,8 +33,8 @@ import java.util.Map;
  */
 public final class DataManagementController {
 
-    private static final DateTimeFormatter WIN_FMT = DateTimeFormatter.ofPattern("EEE dd/MM HH:mm");
-    private static final DateTimeFormatter HHMM_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter WIN_FMT = DateTimeFormatter.ofPattern("EEE dd/MM HH:mm", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter HHMM_FMT = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ENGLISH);
 
     private final VBox rootNode = new VBox(14);
     private final HospitalDataService dataService;
@@ -47,7 +47,7 @@ public final class DataManagementController {
     private final TableView<Patient> patientTable = new TableView<>();
 
     // Formulaire Création / Modification — Demandes & Patients
-    private final Label formTitleLabel = new Label("Ajouter une Demande de Consultation");
+    private final Label formTitleLabel = new Label("Add an appointment request");
     private final TextField patientNameField = new TextField();
     private final TextField patientEmailField = new TextField();
     private final ComboBox<String> specialtyCombo = new ComboBox<>();
@@ -58,8 +58,8 @@ public final class DataManagementController {
     private final ComboBox<String> startTimeCombo = new ComboBox<>();
     private final ComboBox<String> endTimeCombo = new ComboBox<>();
     private final TextArea preferredWindowsField = new TextArea();
-    private final Button saveFormBtn = new Button("+ Ajouter Demande");
-    private final Button cancelEditBtn = new Button("Annuler Édition");
+    private final Button saveFormBtn = new Button("+ Add request");
+    private final Button cancelEditBtn = new Button("Cancel edit");
     private final Label formErrorLabel = new Label();
 
     private String editingRequestCode = null;
@@ -78,7 +78,7 @@ public final class DataManagementController {
     private final Map<String, CheckBox> docSpecialtyChecks = new LinkedHashMap<>();
     private final Spinner<Integer> docStartHourSpinner = new Spinner<>(6, 20, 8);
     private final Spinner<Integer> docEndHourSpinner = new Spinner<>(7, 22, 18);
-    private final CheckBox docHasBreakCheck = new CheckBox("Pause déjeuner");
+    private final CheckBox docHasBreakCheck = new CheckBox("Lunch break");
     private final Spinner<Integer> docBreakStartSpinner = new Spinner<>(10, 16, 12);
     private final Spinner<Integer> docBreakEndSpinner = new Spinner<>(11, 17, 13);
     private final List<CheckBox> docDayOffChecks = new ArrayList<>();
@@ -113,16 +113,16 @@ public final class DataManagementController {
         return rootNode;
     }
 
-    // [NOTE] Construit toute la page "Données & Demandes" : barre générateur/JSON, 4 onglets tableaux et formulaire vertical.
+    // [NOTE] Construit toute la page "Hospital data" : barre générateur/JSON, 4 onglets tableaux et formulaire vertical.
     private void buildUI() {
         rootNode.setPadding(new Insets(20, 26, 26, 26));
         rootNode.setSpacing(16);
         rootNode.setStyle("-fx-background-color: transparent;");
 
         VBox headerBox = new VBox(3);
-        Label title = new Label("Gestion des Données Hospitalières");
+        Label title = new Label("Hospital data");
         title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Consultation, création, modification, génération et import/export des données de la semaine.");
+        Label subtitle = new Label("View and edit hospital resources and requests, or generate and import test data.");
         subtitle.getStyleClass().add("page-subtitle");
         headerBox.getChildren().addAll(title, subtitle);
 
@@ -143,10 +143,10 @@ public final class DataManagementController {
         setupPatientTable();
 
         tabs.getTabs().addAll(
-                new Tab("Demandes", requestTable),
-                new Tab("Départements", departmentTable),
-                new Tab("Médecins", doctorTable),
-                new Tab("Salles", roomTable),
+                new Tab("Requests", requestTable),
+                new Tab("Departments", departmentTable),
+                new Tab("Doctors", doctorTable),
+                new Tab("Rooms", roomTable),
                 new Tab("Patients", patientTable)
         );
         tablesCard.getChildren().add(tabs);
@@ -158,10 +158,10 @@ public final class DataManagementController {
         TabPane editorTabs = new TabPane();
         editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         editorTabs.getTabs().addAll(
-                new Tab("Demande & Patient", buildRequestFormCard()),
-                new Tab("Département", buildDepartmentFormCard()),
-                new Tab("Médecin", buildDoctorFormCard()),
-                new Tab("Salle", buildRoomFormCard())
+                new Tab("Request and patient", buildRequestFormCard()),
+                new Tab("Department", buildDepartmentFormCard()),
+                new Tab("Doctor", buildDoctorFormCard()),
+                new Tab("Room", buildRoomFormCard())
         );
         editorCard.getChildren().add(editorTabs);
 
@@ -174,7 +174,7 @@ public final class DataManagementController {
         card.getStyleClass().add("card");
         card.setPadding(new Insets(16, 18, 14, 18));
 
-        Label genTitle = new Label("Générateur d'Instances & Import / Export JSON");
+        Label genTitle = new Label("Test data and JSON import / export");
         genTitle.getStyleClass().add("card-title");
 
         genSizeSpinner.setEditable(true);
@@ -183,24 +183,24 @@ public final class DataManagementController {
         genProfileCombo.getItems().addAll(InstanceGenerator.Profile.values());
         genProfileCombo.setValue(InstanceGenerator.Profile.FAISABLE);
 
-        Button generateBtn = new Button("Générer Instance");
+        Button generateBtn = new Button("Generate test data");
         generateBtn.getStyleClass().add("btn-primary");
         generateBtn.setOnAction(e -> handleGenerate());
 
-        Button exportJsonBtn = new Button("Exporter JSON");
+        Button exportJsonBtn = new Button("Export JSON");
         exportJsonBtn.getStyleClass().add("btn-teal");
         exportJsonBtn.setOnAction(e -> handleExportJson());
 
-        Button importJsonBtn = new Button("Importer JSON");
+        Button importJsonBtn = new Button("Import JSON");
         importJsonBtn.getStyleClass().add("btn-purple");
         importJsonBtn.setOnAction(e -> handleImportJson());
 
         FlowPane row = new FlowPane(10, 8);
         row.setAlignment(Pos.CENTER_LEFT);
         row.getChildren().addAll(
-                new Label("Taille :"), genSizeSpinner,
-                new Label("Graine :"), genSeedField,
-                new Label("Profil :"), genProfileCombo,
+                new Label("Request count:"), genSizeSpinner,
+                new Label("Seed:"), genSeedField,
+                new Label("Profile:"), genProfileCombo,
                 generateBtn, exportJsonBtn, importJsonBtn
         );
 
@@ -217,11 +217,11 @@ public final class DataManagementController {
         card.setPadding(new Insets(20, 24, 20, 24));
         formTitleLabel.getStyleClass().add("card-title");
 
-        Label formSubtitle = new Label("Renseignez les informations ci-dessous pour créer ou modifier une demande de consultation.");
+        Label formSubtitle = new Label("Enter the details below to add or edit an appointment request.");
         formSubtitle.getStyleClass().add("page-subtitle");
 
-        patientNameField.setPromptText("Ex : Youssef El Amrani");
-        patientEmailField.setPromptText("Ex : y.elamrani@email.ma (optionnel)");
+        patientNameField.setPromptText("e.g. Youssef El Amrani");
+        patientEmailField.setPromptText("e.g. y.elamrani@example.com (optional)");
 
         durationCombo.getItems().addAll(15, 30, 45, 60, 90, 120);
         durationCombo.setValue(30);
@@ -229,8 +229,8 @@ public final class DataManagementController {
         urgencyCombo.getItems().addAll(Urgency.values());
         urgencyCombo.setValue(Urgency.ROUTINE);
 
-        dayCombo.getItems().addAll("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi");
-        dayCombo.setValue("Lundi");
+        dayCombo.getItems().addAll("Monday", "Tuesday", "Wednesday", "Thursday", "Friday");
+        dayCombo.setValue("Monday");
 
         // Créneaux de 15 min entre 08:00 et 18:00 (alignement D03)
         for (int mins = 8 * 60; mins <= 18 * 60; mins += 15) {
@@ -247,23 +247,23 @@ public final class DataManagementController {
         VBox fieldsStack = new VBox(12);
         fieldsStack.setMaxWidth(560);
         fieldsStack.getChildren().addAll(
-                createLabeledField("Nom complet du patient *", patientNameField),
-                createLabeledField("Email du patient (optionnel)", patientEmailField),
-                createLabeledField("Spécialité médicale *", specialtyCombo),
-                createLabeledField("Durée de consultation (minutes) *", durationCombo),
-                createLabeledField("Niveau d'urgence *", urgencyCombo),
-                createLabeledField("Équipement requis", equipmentCombo),
-                createLabeledField("Jour de disponibilité *", dayCombo),
-                createLabeledField("Heure de début (De) *", startTimeCombo),
-                createLabeledField("Heure de fin (À) *", endTimeCombo),
-                createLabeledField("Préférences facultatives : JOUR début fin poids (une par ligne)", preferredWindowsField)
+                createLabeledField("Patient full name *", patientNameField),
+                createLabeledField("Patient email (optional)", patientEmailField),
+                createLabeledField("Medical specialty *", specialtyCombo),
+                createLabeledField("Appointment duration (minutes) *", durationCombo),
+                createLabeledField("Urgency *", urgencyCombo),
+                createLabeledField("Required equipment", equipmentCombo),
+                createLabeledField("Available day *", dayCombo),
+                createLabeledField("Available from *", startTimeCombo),
+                createLabeledField("Available until *", endTimeCombo),
+                createLabeledField("Optional preferences: DAY start end weight (one per line)", preferredWindowsField)
         );
 
         saveFormBtn.getStyleClass().add("btn-success");
         saveFormBtn.setMinWidth(Region.USE_PREF_SIZE);
         saveFormBtn.setOnAction(e -> handleSaveForm());
 
-        Button loadEditBtn = new Button("Modifier Sélection");
+        Button loadEditBtn = new Button("Edit selected");
         loadEditBtn.getStyleClass().add("btn-amber");
         loadEditBtn.setMinWidth(Region.USE_PREF_SIZE);
         loadEditBtn.setOnAction(e -> handleStartEdit());
@@ -274,7 +274,7 @@ public final class DataManagementController {
         cancelEditBtn.setManaged(false);
         cancelEditBtn.setOnAction(e -> exitEditMode());
 
-        Button deleteBtn = new Button("Supprimer Sélection");
+        Button deleteBtn = new Button("Delete selected");
         deleteBtn.getStyleClass().add("btn-danger");
         deleteBtn.setMinWidth(Region.USE_PREF_SIZE);
         deleteBtn.setOnAction(e -> {
@@ -303,28 +303,28 @@ public final class DataManagementController {
         VBox box = new VBox(12);
         box.setPadding(new Insets(16, 10, 10, 10));
 
-        Label title = new Label("Créer ou Modifier un Département");
+        Label title = new Label("Add or edit a department");
         title.getStyleClass().add("card-title");
 
-        deptCodeField.setPromptText("Ex : DEP-DERMA");
-        deptNameField.setPromptText("Ex : Pôle Dermatologie");
+        deptCodeField.setPromptText("e.g. DEP-DERMA");
+        deptNameField.setPromptText("e.g. Dermatology");
 
         VBox fields = new VBox(10);
         fields.setMaxWidth(520);
         fields.getChildren().addAll(
-                createLabeledField("Code du département *", deptCodeField),
-                createLabeledField("Nom du département *", deptNameField)
+                createLabeledField("Department code *", deptCodeField),
+                createLabeledField("Department name *", deptNameField)
         );
 
-        Button saveBtn = new Button("Enregistrer Département");
+        Button saveBtn = new Button("Save department");
         saveBtn.getStyleClass().add("btn-success");
         saveBtn.setOnAction(e -> handleSaveDepartment());
 
-        Button editBtn = new Button("Charger Sélection");
+        Button editBtn = new Button("Load selected");
         editBtn.getStyleClass().add("btn-amber");
         editBtn.setOnAction(e -> handleLoadDepartmentForEdit());
 
-        Button deleteBtn = new Button("Supprimer Sélection");
+        Button deleteBtn = new Button("Delete selected");
         deleteBtn.getStyleClass().add("btn-danger");
         deleteBtn.setOnAction(e -> handleDeleteDepartment());
 
@@ -341,12 +341,12 @@ public final class DataManagementController {
         VBox box = new VBox(12);
         box.setPadding(new Insets(16, 10, 10, 10));
 
-        Label title = new Label("Créer ou Modifier un Médecin");
+        Label title = new Label("Add or edit a doctor");
         title.getStyleClass().add("card-title");
 
-        docCodeField.setPromptText("Ex : DOC-05");
-        docNameField.setPromptText("Ex : Dr. Nadia Bennani");
-        docEmailField.setPromptText("Ex : n.bennani@chu.ma (optionnel)");
+        docCodeField.setPromptText("e.g. DOC-05");
+        docNameField.setPromptText("e.g. Dr. Nadia Bennani");
+        docEmailField.setPromptText("e.g. n.bennani@example.com (optional)");
 
         docStartHourSpinner.setPrefWidth(82);
         docEndHourSpinner.setPrefWidth(82);
@@ -355,19 +355,19 @@ public final class DataManagementController {
         docHasBreakCheck.setSelected(true);
 
         HBox hoursRow = new HBox(10,
-                new Label("Début (h) :"), docStartHourSpinner,
-                new Label("Fin (h) :"), docEndHourSpinner);
+                new Label("Start hour:"), docStartHourSpinner,
+                new Label("End hour:"), docEndHourSpinner);
         hoursRow.setAlignment(Pos.CENTER_LEFT);
 
         HBox breakRow = new HBox(10,
                 docHasBreakCheck,
-                new Label("De (h) :"), docBreakStartSpinner,
-                new Label("À (h) :"), docBreakEndSpinner);
+                new Label("From hour:"), docBreakStartSpinner,
+                new Label("Until hour:"), docBreakEndSpinner);
         breakRow.setAlignment(Pos.CENTER_LEFT);
 
         FlowPane daysOffPane = new FlowPane(12, 6);
         docDayOffChecks.clear();
-        String[] days = {"Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"};
+        String[] days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday"};
         for (int i = 0; i < days.length; i++) {
             CheckBox cb = new CheckBox(days[i]);
             docDayOffChecks.add(cb);
@@ -377,25 +377,25 @@ public final class DataManagementController {
         VBox fields = new VBox(10);
         fields.setMaxWidth(600);
         fields.getChildren().addAll(
-                createLabeledField("Code médecin *", docCodeField),
-                createLabeledField("Nom complet *", docNameField),
-                createLabeledField("Email (optionnel)", docEmailField),
-                createLabeledField("Département *", docDeptCombo),
-                new VBox(5, createSectionLabel("Spécialités *"), docSpecialtiesBox),
-                new VBox(5, createSectionLabel("Horaires de travail (Lun–Ven)"), hoursRow),
-                new VBox(5, createSectionLabel("Pause quotidienne"), breakRow),
-                new VBox(5, createSectionLabel("Jours d'absence / repos (cocher les jours off)"), daysOffPane)
+                createLabeledField("Doctor code *", docCodeField),
+                createLabeledField("Full name *", docNameField),
+                createLabeledField("Email (optional)", docEmailField),
+                createLabeledField("Department *", docDeptCombo),
+                new VBox(5, createSectionLabel("Specialties *"), docSpecialtiesBox),
+                new VBox(5, createSectionLabel("Working hours (Mon–Fri)"), hoursRow),
+                new VBox(5, createSectionLabel("Daily break"), breakRow),
+                new VBox(5, createSectionLabel("Days off (check unavailable days)"), daysOffPane)
         );
 
-        Button saveBtn = new Button("Enregistrer Médecin");
+        Button saveBtn = new Button("Save doctor");
         saveBtn.getStyleClass().add("btn-success");
         saveBtn.setOnAction(e -> handleSaveDoctor());
 
-        Button editBtn = new Button("Charger Sélection");
+        Button editBtn = new Button("Load selected");
         editBtn.getStyleClass().add("btn-amber");
         editBtn.setOnAction(e -> handleLoadDoctorForEdit());
 
-        Button deleteBtn = new Button("Supprimer Sélection");
+        Button deleteBtn = new Button("Delete selected");
         deleteBtn.getStyleClass().add("btn-danger");
         deleteBtn.setOnAction(e -> handleDeleteDoctor());
 
@@ -412,31 +412,31 @@ public final class DataManagementController {
         VBox box = new VBox(12);
         box.setPadding(new Insets(16, 10, 10, 10));
 
-        Label title = new Label("Créer ou Modifier une Salle");
+        Label title = new Label("Add or edit a room");
         title.getStyleClass().add("card-title");
 
-        roomCodeField.setPromptText("Ex : ROOM-202");
-        roomNameField.setPromptText("Ex : Salle 202 - Consultation");
+        roomCodeField.setPromptText("e.g. ROOM-202");
+        roomNameField.setPromptText("e.g. Room 202 - Consultation");
 
         VBox fields = new VBox(10);
         fields.setMaxWidth(560);
         fields.getChildren().addAll(
-                createLabeledField("Code salle *", roomCodeField),
-                createLabeledField("Nom de la salle *", roomNameField),
-                createLabeledField("Département *", roomDeptCombo),
-                createLabeledField("Type de salle *", roomTypeCombo),
-                new VBox(5, createSectionLabel("Équipements disponibles"), roomEquipBox)
+                createLabeledField("Room code *", roomCodeField),
+                createLabeledField("Room name *", roomNameField),
+                createLabeledField("Department *", roomDeptCombo),
+                createLabeledField("Room type *", roomTypeCombo),
+                new VBox(5, createSectionLabel("Available equipment"), roomEquipBox)
         );
 
-        Button saveBtn = new Button("Enregistrer Salle");
+        Button saveBtn = new Button("Save room");
         saveBtn.getStyleClass().add("btn-success");
         saveBtn.setOnAction(e -> handleSaveRoom());
 
-        Button editBtn = new Button("Charger Sélection");
+        Button editBtn = new Button("Load selected");
         editBtn.getStyleClass().add("btn-amber");
         editBtn.setOnAction(e -> handleLoadRoomForEdit());
 
-        Button deleteBtn = new Button("Supprimer Sélection");
+        Button deleteBtn = new Button("Delete selected");
         deleteBtn.getStyleClass().add("btn-danger");
         deleteBtn.setOnAction(e -> handleDeleteRoom());
 
@@ -473,7 +473,7 @@ public final class DataManagementController {
     private void setupRequestTable() {
         TableColumn<Request, String> codeCol = new TableColumn<>("Code (ID)");
         codeCol.setCellValueFactory(d -> new SimpleStringProperty(
-                d.getValue().code() + (d.getValue().id() > 0 ? " (#" + d.getValue().id() + ")" : " (nouveau)")));
+                d.getValue().code() + (d.getValue().id() > 0 ? " (#" + d.getValue().id() + ")" : " (new)")));
         codeCol.setPrefWidth(120);
 
         TableColumn<Request, String> patCol = new TableColumn<>("Patient");
@@ -490,15 +490,15 @@ public final class DataManagementController {
         });
         patCol.setPrefWidth(155);
 
-        TableColumn<Request, String> specCol = new TableColumn<>("Spécialité");
+        TableColumn<Request, String> specCol = new TableColumn<>("Specialty");
         specCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().specialtyCode()));
         specCol.setPrefWidth(125);
 
-        TableColumn<Request, String> durCol = new TableColumn<>("Durée");
+        TableColumn<Request, String> durCol = new TableColumn<>("Duration");
         durCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().durationMinutes() + " min"));
         durCol.setPrefWidth(70);
 
-        TableColumn<Request, String> urgCol = new TableColumn<>("Urgence");
+        TableColumn<Request, String> urgCol = new TableColumn<>("Urgency");
         urgCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().urgency().name()));
         urgCol.setPrefWidth(95);
         urgCol.setCellFactory(col -> new TableCell<>() {
@@ -524,16 +524,16 @@ public final class DataManagementController {
             }
         });
 
-        TableColumn<Request, String> statusCol = new TableColumn<>("Statut");
+        TableColumn<Request, String> statusCol = new TableColumn<>("Status");
         statusCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().status().name()));
         statusCol.setPrefWidth(75);
 
-        TableColumn<Request, String> eqCol = new TableColumn<>("Équipement requis");
+        TableColumn<Request, String> eqCol = new TableColumn<>("Required equipment");
         eqCol.setCellValueFactory(d -> new SimpleStringProperty(
-                d.getValue().equipment().isEmpty() ? "Aucun" : formatEquipment(d.getValue().equipment(), false)));
+                d.getValue().equipment().isEmpty() ? "None" : formatEquipment(d.getValue().equipment(), false)));
         eqCol.setPrefWidth(130);
 
-        TableColumn<Request, String> winCol = new TableColumn<>("Fenêtres patient");
+        TableColumn<Request, String> winCol = new TableColumn<>("Patient availability");
         winCol.setCellValueFactory(d -> new SimpleStringProperty(formatWindows(d.getValue().availability())));
         winCol.setPrefWidth(210);
 
@@ -546,7 +546,7 @@ public final class DataManagementController {
         codeCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().code() + " (#" + d.getValue().id() + ")"));
         codeCol.setPrefWidth(160);
 
-        TableColumn<Department, String> nameCol = new TableColumn<>("Nom du Département");
+        TableColumn<Department, String> nameCol = new TableColumn<>("Department name");
         nameCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().name()));
         nameCol.setPrefWidth(320);
 
@@ -559,25 +559,25 @@ public final class DataManagementController {
         codeCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().code() + " (#" + d.getValue().id() + ")"));
         codeCol.setPrefWidth(110);
 
-        TableColumn<Doctor, String> nameCol = new TableColumn<>("Médecin");
+        TableColumn<Doctor, String> nameCol = new TableColumn<>("Doctor");
         nameCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().displayName()));
         nameCol.setPrefWidth(160);
 
-        TableColumn<Doctor, String> specCol = new TableColumn<>("Spécialités");
+        TableColumn<Doctor, String> specCol = new TableColumn<>("Specialties");
         specCol.setCellValueFactory(d -> new SimpleStringProperty(String.join(", ", d.getValue().specialtyCodes())));
         specCol.setPrefWidth(150);
 
-        TableColumn<Doctor, String> deptCol = new TableColumn<>("Département");
+        TableColumn<Doctor, String> deptCol = new TableColumn<>("Department");
         deptCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().departmentCode()));
         deptCol.setPrefWidth(110);
 
-        TableColumn<Doctor, String> availCol = new TableColumn<>("Horaires travail");
-        availCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().availability().size() + " plages"));
+        TableColumn<Doctor, String> availCol = new TableColumn<>("Working hours");
+        availCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().availability().size() + " windows"));
         availCol.setPrefWidth(110);
 
-        TableColumn<Doctor, String> unavailCol = new TableColumn<>("Pauses / Absences");
+        TableColumn<Doctor, String> unavailCol = new TableColumn<>("Breaks / absences");
         unavailCol.setCellValueFactory(d -> new SimpleStringProperty(
-                d.getValue().breaks().size() + " pauses, " + d.getValue().absences().size() + " absences"));
+                d.getValue().breaks().size() + " breaks, " + d.getValue().absences().size() + " absences"));
         unavailCol.setPrefWidth(150);
 
         TableColumn<Doctor, String> emailCol = new TableColumn<>("Email");
@@ -593,11 +593,11 @@ public final class DataManagementController {
         codeCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().code() + " (#" + d.getValue().id() + ")"));
         codeCol.setPrefWidth(120);
 
-        TableColumn<Room, String> nameCol = new TableColumn<>("Nom Salle");
+        TableColumn<Room, String> nameCol = new TableColumn<>("Room name");
         nameCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().name()));
         nameCol.setPrefWidth(210);
 
-        TableColumn<Room, String> deptCol = new TableColumn<>("Département");
+        TableColumn<Room, String> deptCol = new TableColumn<>("Department");
         deptCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().departmentCode()));
         deptCol.setPrefWidth(120);
 
@@ -605,7 +605,7 @@ public final class DataManagementController {
         typeCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().roomTypeCode()));
         typeCol.setPrefWidth(100);
 
-        TableColumn<Room, String> eqCol = new TableColumn<>("Équipements disponibles");
+        TableColumn<Room, String> eqCol = new TableColumn<>("Available equipment");
         eqCol.setCellValueFactory(d -> new SimpleStringProperty(formatEquipment(d.getValue().equipment(), true)));
         eqCol.setPrefWidth(320);
 
@@ -626,12 +626,12 @@ public final class DataManagementController {
         emailCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().email() == null ? "" : d.getValue().email()));
         emailCol.setPrefWidth(190);
 
-        TableColumn<Patient, String> winCol = new TableColumn<>("Disponibilités semaine");
+        TableColumn<Patient, String> winCol = new TableColumn<>("Weekly availability");
         winCol.setCellValueFactory(d -> new SimpleStringProperty(formatWindows(d.getValue().availability())));
         winCol.setPrefWidth(240);
 
-        TableColumn<Patient, String> prefCol = new TableColumn<>("Préférences");
-        prefCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().preferences().size() + " préf."));
+        TableColumn<Patient, String> prefCol = new TableColumn<>("Preferences");
+        prefCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().preferences().size() + " preferences"));
         prefCol.setPrefWidth(95);
 
         patientTable.getColumns().addAll(codeCol, nameCol, emailCol, winCol, prefCol);
@@ -652,7 +652,7 @@ public final class DataManagementController {
     }
 
     private String formatWindows(List<Window> windows) {
-        if (windows == null || windows.isEmpty()) return "Aucune (manquante)";
+        if (windows == null || windows.isEmpty()) return "None (missing)";
         ZoneId zone = dataService.getCurrentWeek().hospital().timeZone();
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < windows.size(); i++) {
@@ -680,12 +680,12 @@ public final class DataManagementController {
         HospitalWeekJsonCodec.DatasetMetadata meta = dataService.getLastDatasetMetadata();
         String friendlySource = meta.source();
         if ("InstanceGenerator".equals(friendlySource)) {
-            friendlySource = "Générateur";
+            friendlySource = "Generator";
         }
         String seedStr = meta.seed() == null ? "—" : String.valueOf(meta.seed());
         generatorTraceLabel.setText(String.format(
-                "Jeu actif : %s • %d demandes • Graine : %s • Profil : %s",
-                friendlySource, week.requests().size(), seedStr, meta.profile()));
+                "Active data: %s • %d requests • Seed: %s • Profile: %s",
+                friendlySource, week.requests().size(), seedStr, switch (meta.profile()) { case "FAISABLE" -> "Feasible"; case "EQUILIBRE" -> "Balanced"; case "STRESS" -> "Stress"; default -> meta.profile(); }));
 
         String prevSpec = specialtyCombo.getValue();
         List<String> specCodes = new ArrayList<>();
@@ -701,11 +701,11 @@ public final class DataManagementController {
 
         String prevEq = equipmentCombo.getValue();
         equipmentCombo.getItems().clear();
-        equipmentCombo.getItems().add("(Aucun)");
+        equipmentCombo.getItems().add("(None)");
         for (Equipment eq : week.equipment()) {
             equipmentCombo.getItems().add(eq.code());
         }
-        equipmentCombo.setValue(prevEq != null && equipmentCombo.getItems().contains(prevEq) ? prevEq : "(Aucun)");
+        equipmentCombo.setValue(prevEq != null && equipmentCombo.getItems().contains(prevEq) ? prevEq : "(None)");
 
         // Synchronise les listes déroulantes et cases à cocher des formulaires Médecin / Salle
         List<String> deptCodes = new ArrayList<>();
@@ -764,7 +764,7 @@ public final class DataManagementController {
     private void handleStartEdit() {
         Request sel = requestTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setFormMessage("Sélectionnez d'abord une demande dans le tableau pour la modifier.", true);
+            setFormMessage("Select a request in the table to edit it.", true);
             return;
         }
         editingRequestCode = sel.code();
@@ -781,7 +781,7 @@ public final class DataManagementController {
         specialtyCombo.setValue(sel.specialtyCode());
         durationCombo.setValue(sel.durationMinutes());
         urgencyCombo.setValue(sel.urgency());
-        equipmentCombo.setValue(sel.equipment().isEmpty() ? "(Aucun)" : sel.equipment().get(0).equipmentCode());
+        equipmentCombo.setValue(sel.equipment().isEmpty() ? "(None)" : sel.equipment().get(0).equipmentCode());
 
         if (!sel.availability().isEmpty()) {
             ZoneId zone = dataService.getCurrentWeek().hospital().timeZone();
@@ -799,13 +799,13 @@ public final class DataManagementController {
         preferredWindowsField.setText(pat == null ? "" : pat.preferences().stream()
                 .map(p -> p.weekday() + " " + p.startsAt() + " " + p.endsAt() + " " + p.weight())
                 .collect(java.util.stream.Collectors.joining("\n")));
-        formTitleLabel.setText("Modification de la demande " + sel.code() + " (patient " + sel.patientCode() + ") :");
-        saveFormBtn.setText("Enregistrer Modification");
+        formTitleLabel.setText("Edit request " + sel.code() + " (patient " + sel.patientCode() + ") :");
+        saveFormBtn.setText("Save changes");
         saveFormBtn.getStyleClass().removeAll("btn-success", "btn-primary");
         saveFormBtn.getStyleClass().add("btn-primary");
         cancelEditBtn.setVisible(true);
         cancelEditBtn.setManaged(true);
-        setFormMessage("Mode édition actif pour " + sel.code() + ".", false);
+        setFormMessage("Editing " + sel.code() + ".", false);
     }
 
     private void exitEditMode() {
@@ -813,8 +813,8 @@ public final class DataManagementController {
         preferredWindowsField.clear();
         patientNameField.clear();
         patientEmailField.clear();
-        formTitleLabel.setText("Ajouter une Demande de Consultation :");
-        saveFormBtn.setText("+ Ajouter Demande");
+        formTitleLabel.setText("Add an appointment request:");
+        saveFormBtn.setText("+ Add request");
         saveFormBtn.getStyleClass().removeAll("btn-success", "btn-primary");
         saveFormBtn.getStyleClass().add("btn-success");
         cancelEditBtn.setVisible(false);
@@ -832,7 +832,7 @@ public final class DataManagementController {
         LocalTime endTime = LocalTime.parse(endTimeCombo.getValue());
 
         if (!startTime.isBefore(endTime)) {
-            setFormMessage("Erreur fenêtre : l'heure de début (" + startTime + ") doit précéder l'heure de fin (" + endTime + ").", true);
+            setFormMessage("Invalid availability: start time (" + startTime + ") must be before end time (" + endTime + ").", true);
             return;
         }
 
@@ -842,7 +842,7 @@ public final class DataManagementController {
                 startTime.getHour(), startTime.getMinute(),
                 endTime.getHour(), endTime.getMinute(),
                 week.hospital().timeZone());
-        String eq = "(Aucun)".equals(equipmentCombo.getValue()) ? null : equipmentCombo.getValue();
+        String eq = "(None)".equals(equipmentCombo.getValue()) ? null : equipmentCombo.getValue();
 
         try {
             List<Preference> preferences = parsePreferences(preferredWindowsField.getText());
@@ -851,17 +851,17 @@ public final class DataManagementController {
                         name, patientEmailField.getText().trim(), spec, null,
                         dur, urgencyCombo.getValue(), win, eq, preferences);
                 exitEditMode();
-                setFormMessage("Demande ajoutée avec succès.", false);
+                setFormMessage("Request added.", false);
             } else {
                 String code = editingRequestCode;
                 dataService.updateRequestAndPatient(
                         code, name, patientEmailField.getText().trim(), spec,
                         dur, urgencyCombo.getValue(), win, eq, preferences);
                 exitEditMode();
-                setFormMessage("Demande " + code + " modifiée avec succès.", false);
+                setFormMessage("Request " + code + " updated.", false);
             }
         } catch (RuntimeException ex) {
-            setFormMessage("Erreur de validation : " + ex.getMessage(), true);
+            setFormMessage("Validation error: " + ex.getMessage(), true);
         }
     }
 
@@ -870,7 +870,7 @@ public final class DataManagementController {
         List<Preference> preferences = new ArrayList<>();
         for (String line : text.strip().split("\\R")) {
             String[] fields = line.trim().split("\\s+");
-            if (fields.length != 4) throw new IllegalArgumentException("Préférence : JOUR HH:mm HH:mm poids.");
+            if (fields.length != 4) throw new IllegalArgumentException("Preference format: DAY HH:mm HH:mm weight.");
             preferences.add(new Preference(java.time.DayOfWeek.valueOf(fields[0].toUpperCase(java.util.Locale.ROOT)),
                     LocalTime.parse(fields[1]), LocalTime.parse(fields[2]), Integer.parseInt(fields[3])));
         }
@@ -884,46 +884,46 @@ public final class DataManagementController {
         try {
             seed = Long.parseLong(genSeedField.getText().trim());
         } catch (NumberFormatException e) {
-            setFormMessage("Erreur : la graine doit être un nombre entier valide.", true);
+            setFormMessage("Random seed must be a valid whole number.", true);
             return;
         }
         exitEditMode();
         dataService.generateInstance(size, seed, genProfileCombo.getValue());
-        setFormMessage("Instance générée (" + size + " demandes, graine " + seed + ", profil " + genProfileCombo.getValue() + ").", false);
+        setFormMessage("Generated test data (" + size + " requests, seed " + seed + ", profile " + genProfileCombo.getValue() + ").", false);
     }
 
     // [NOTE] Ouvre un FileChooser pour sauvegarder la semaine courante en JSON sur le PC.
     private void handleExportJson() {
-        FileChooser chooser = createJsonFileChooser("Exporter la semaine (JSON)");
+        FileChooser chooser = createJsonFileChooser("Export week (JSON)");
         chooser.setInitialFileName("hospital-week-" + dataService.getCurrentWeek().startsOn() + ".json");
         File file = chooser.showSaveDialog(rootNode.getScene().getWindow());
         if (file == null) return;
         try {
             dataService.exportCurrentWeekToJson(file.toPath());
-            setFormMessage("Export JSON réussi : " + file.getName(), false);
+            setFormMessage("JSON exported: " + file.getName(), false);
         } catch (Exception ex) {
-            setFormMessage("Erreur export JSON : " + ex.getMessage(), true);
+            setFormMessage("Could not export JSON: " + ex.getMessage(), true);
         }
     }
 
     // [NOTE] Ouvre un FileChooser pour importer un fichier JSON dans l'application.
     private void handleImportJson() {
-        FileChooser chooser = createJsonFileChooser("Importer une semaine (JSON)");
+        FileChooser chooser = createJsonFileChooser("Import week (JSON)");
         File file = chooser.showOpenDialog(rootNode.getScene().getWindow());
         if (file == null) return;
         try {
             exitEditMode();
             HospitalWeekJsonCodec.VersionedDataset loaded = dataService.importWeekFromJson(file.toPath());
-            setFormMessage("Import JSON réussi (" + loaded.week().requests().size() + " demandes).", false);
+            setFormMessage("JSON imported (" + loaded.week().requests().size() + " requests).", false);
         } catch (Exception ex) {
-            setFormMessage("Erreur import JSON : " + ex.getMessage(), true);
+            setFormMessage("Could not import JSON: " + ex.getMessage(), true);
         }
     }
 
     private FileChooser createJsonFileChooser(String title) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(title);
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Fichiers JSON (*.json)", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON files (*.json)", "*.json"));
         Path datasetsDir = Path.of("datasets");
         if (Files.isDirectory(datasetsDir)) {
             chooser.setInitialDirectory(datasetsDir.toFile());
@@ -946,36 +946,36 @@ public final class DataManagementController {
     private void handleSaveDepartment() {
         try {
             dataService.saveDepartment(deptCodeField.getText(), deptNameField.getText());
-            setTargetMessage(deptMsgLabel, "Département enregistré avec succès.", false);
+            setTargetMessage(deptMsgLabel, "Department saved.", false);
             deptCodeField.clear();
             deptNameField.clear();
         } catch (RuntimeException ex) {
-            setTargetMessage(deptMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(deptMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 
     private void handleLoadDepartmentForEdit() {
         Department sel = departmentTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(deptMsgLabel, "Sélectionnez d'abord un département dans l'onglet Départements.", true);
+            setTargetMessage(deptMsgLabel, "Select a department in the Departments tab.", true);
             return;
         }
         deptCodeField.setText(sel.code());
         deptNameField.setText(sel.name());
-        setTargetMessage(deptMsgLabel, "Département " + sel.code() + " chargé pour modification.", false);
+        setTargetMessage(deptMsgLabel, "Department " + sel.code() + " loaded for editing.", false);
     }
 
     private void handleDeleteDepartment() {
         Department sel = departmentTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(deptMsgLabel, "Sélectionnez un département à supprimer.", true);
+            setTargetMessage(deptMsgLabel, "Select a department to delete.", true);
             return;
         }
         try {
             dataService.removeDepartment(sel.code());
-            setTargetMessage(deptMsgLabel, "Département " + sel.code() + " supprimé.", false);
+            setTargetMessage(deptMsgLabel, "Department " + sel.code() + " deleted.", false);
         } catch (RuntimeException ex) {
-            setTargetMessage(deptMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(deptMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 
@@ -1002,16 +1002,16 @@ public final class DataManagementController {
                     breakStart,
                     breakEnd,
                     daysOff);
-            setTargetMessage(docMsgLabel, "Médecin enregistré avec succès.", false);
+            setTargetMessage(docMsgLabel, "Doctor saved.", false);
         } catch (RuntimeException ex) {
-            setTargetMessage(docMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(docMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 
     private void handleLoadDoctorForEdit() {
         Doctor sel = doctorTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(docMsgLabel, "Sélectionnez d'abord un médecin dans l'onglet Médecins.", true);
+            setTargetMessage(docMsgLabel, "Select a doctor in the Doctors tab.", true);
             return;
         }
         docCodeField.setText(sel.code());
@@ -1043,20 +1043,20 @@ public final class DataManagementController {
                 docDayOffChecks.get(idx).setSelected(true);
             }
         }
-        setTargetMessage(docMsgLabel, "Médecin " + sel.displayName() + " chargé pour modification.", false);
+        setTargetMessage(docMsgLabel, "Doctor " + sel.displayName() + " loaded for editing.", false);
     }
 
     private void handleDeleteDoctor() {
         Doctor sel = doctorTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(docMsgLabel, "Sélectionnez un médecin à supprimer.", true);
+            setTargetMessage(docMsgLabel, "Select a doctor to delete.", true);
             return;
         }
         try {
             dataService.removeDoctor(sel.code());
-            setTargetMessage(docMsgLabel, "Médecin " + sel.displayName() + " supprimé.", false);
+            setTargetMessage(docMsgLabel, "Doctor " + sel.displayName() + " deleted.", false);
         } catch (RuntimeException ex) {
-            setTargetMessage(docMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(docMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 
@@ -1074,16 +1074,16 @@ public final class DataManagementController {
                     roomDeptCombo.getValue(),
                     roomTypeCombo.getValue(),
                     equipList);
-            setTargetMessage(roomMsgLabel, "Salle enregistrée avec succès.", false);
+            setTargetMessage(roomMsgLabel, "Room saved.", false);
         } catch (RuntimeException ex) {
-            setTargetMessage(roomMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(roomMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 
     private void handleLoadRoomForEdit() {
         Room sel = roomTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(roomMsgLabel, "Sélectionnez d'abord une salle dans l'onglet Salles.", true);
+            setTargetMessage(roomMsgLabel, "Select a room in the Rooms tab.", true);
             return;
         }
         roomCodeField.setText(sel.code());
@@ -1095,20 +1095,20 @@ public final class DataManagementController {
             CheckBox cb = roomEquipChecks.get(eq.equipmentCode());
             if (cb != null) cb.setSelected(true);
         }
-        setTargetMessage(roomMsgLabel, "Salle " + sel.name() + " chargée pour modification.", false);
+        setTargetMessage(roomMsgLabel, "Room " + sel.name() + " loaded for editing.", false);
     }
 
     private void handleDeleteRoom() {
         Room sel = roomTable.getSelectionModel().getSelectedItem();
         if (sel == null) {
-            setTargetMessage(roomMsgLabel, "Sélectionnez une salle à supprimer.", true);
+            setTargetMessage(roomMsgLabel, "Select a room to delete.", true);
             return;
         }
         try {
             dataService.removeRoom(sel.code());
-            setTargetMessage(roomMsgLabel, "Salle " + sel.name() + " supprimée.", false);
+            setTargetMessage(roomMsgLabel, "Room " + sel.name() + " deleted.", false);
         } catch (RuntimeException ex) {
-            setTargetMessage(roomMsgLabel, "Erreur : " + ex.getMessage(), true);
+            setTargetMessage(roomMsgLabel, "Error: " + ex.getMessage(), true);
         }
     }
 }

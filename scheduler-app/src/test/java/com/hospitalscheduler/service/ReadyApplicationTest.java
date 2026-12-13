@@ -41,6 +41,43 @@ class ReadyApplicationTest {
         data.loadSavedSchedule(saved.stored());
         assertEquals("tabu.v1", data.saveCompletedRun("copy").stored().snapshot().algorithm().code());
     }
+    @Test void manualMovesDoNotRetainTheAlgorithmsFrozenMetadata() {
+        var data = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
+        run(data, "greedy.v1");
+        assertTrue(data.getCompletedRun().isPresent());
+        var appointment = data.getCurrentSchedule().getAppointments().get(0);
+        data.moveAppointment(appointment.getRequest().getId(),appointment.getTimeSlot().getStart().plusMinutes(15),new DefaultFitnessEvaluator());
+        assertTrue(data.getCompletedRun().isEmpty());
+        var saved = data.saveCompletedRun("manual-move");
+        assertEquals("manual.v1",saved.stored().snapshot().algorithm().code());
+        assertEquals("{\"operation\":\"manual-edit\"}",saved.stored().snapshot().parametersJson());
+    }
+    @Test void switchingCandidatesRestoresTheirOwnTimetableLocksAndMetadata() {
+        var data = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
+        run(data, "greedy.v1");
+        var appointment = data.getCurrentSchedule().getAppointments().get(0);
+        long requestId = appointment.getRequest().getId();
+        data.toggleLock(requestId);
+        var first = data.saveCompletedRun("first-candidate");
+        String firstTimetable = CanonicalScheduleSerializer.serialize(first.schedule());
+        data.toggleLock(requestId);
+        data.moveAppointment(requestId, appointment.getTimeSlot().getStart().plusMinutes(15), new DefaultFitnessEvaluator());
+        var second = data.saveCompletedRun("second-candidate");
+        String secondTimetable = CanonicalScheduleSerializer.serialize(second.schedule());
+        assertNotEquals(firstTimetable, secondTimetable);
+
+        var observedVersions = new ArrayList<String>();
+        data.addStateListener(() -> observedVersions.add(data.getCompletedRun().orElseThrow().metadata().code()));
+        data.loadSavedSchedule(first.stored());
+        assertEquals(firstTimetable, CanonicalScheduleSerializer.serialize(data.getCurrentSchedule()));
+        assertEquals(Set.of(requestId), data.getLockedRequestIds());
+        assertEquals(first.result().bestFitness(), data.getCurrentFitness());
+        data.loadSavedSchedule(second.stored());
+        assertEquals(secondTimetable, CanonicalScheduleSerializer.serialize(data.getCurrentSchedule()));
+        assertTrue(data.getLockedRequestIds().isEmpty());
+        assertEquals("manual.v1", data.getCompletedRun().orElseThrow().metadata().algorithm().code());
+        assertEquals(List.of("first-candidate", "second-candidate"), observedVersions);
+    }
     @Test void confirmationReplacesPreviousVersionAndRejectsStaleWriter() {
         var data = new HospitalDataService(DemoInstanceFactory.createDemoWeek(DemoInstanceFactory.defaultMonday()));
         run(data, "greedy.v1");

@@ -29,7 +29,7 @@ public final class HospitalWeekJsonCodec {
         public VersionedDataset {
             if (schemaVersion != SCHEMA_VERSION) {
                 throw new IllegalArgumentException(
-                        "Version de schéma JSON non supportée : " + schemaVersion + " (attendu : " + SCHEMA_VERSION + ")");
+                        "Unsupported JSON schema version: " + schemaVersion + " (expected: " + SCHEMA_VERSION + ")");
             }
             Objects.requireNonNull(metadata);
             Objects.requireNonNull(week);
@@ -209,14 +209,14 @@ public final class HospitalWeekJsonCodec {
         }
         Object parsed = new JsonParser(json).parseValue();
         if (!(parsed instanceof Map)) {
-            throw new IllegalArgumentException("La racine JSON doit être un objet.");
+            throw new IllegalArgumentException("JSON root must be an object.");
         }
         Map<String, Object> root = (Map<String, Object>) parsed;
 
         int version = requireInt(root, "schemaVersion");
         if (version != SCHEMA_VERSION) {
             throw new IllegalArgumentException(
-                    "Version de schéma JSON non supportée : " + version + " (attendu : " + SCHEMA_VERSION + ")");
+                    "Unsupported JSON schema version: " + version + " (expected: " + SCHEMA_VERSION + ")");
         }
 
         Map<String, Object> metaMap = optMap(root, "metadata");
@@ -430,14 +430,14 @@ public final class HospitalWeekJsonCodec {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object o) {
         if (!(o instanceof Map)) {
-            throw new IllegalArgumentException("Objet JSON attendu.");
+            throw new IllegalArgumentException("Expected a JSON object.");
         }
         return (Map<String, Object>) o;
     }
 
     private static Map<String, Object> requireMap(Map<String, Object> m, String key) {
         Object v = m.get(key);
-        if (v == null) throw new IllegalArgumentException("Champ JSON obligatoire manquant : " + key);
+        if (v == null) throw new IllegalArgumentException("Missing required JSON field: " + key);
         return asMap(v);
     }
 
@@ -450,7 +450,7 @@ public final class HospitalWeekJsonCodec {
     private static List<Object> requireList(Map<String, Object> m, String key) {
         Object v = m.get(key);
         if (!(v instanceof List)) {
-            throw new IllegalArgumentException("Tableau JSON attendu pour : " + key);
+            throw new IllegalArgumentException("Expected a JSON array for: " + key);
         }
         return (List<Object>) v;
     }
@@ -458,7 +458,7 @@ public final class HospitalWeekJsonCodec {
     private static String requireString(Map<String, Object> m, String key) {
         Object v = m.get(key);
         if (!(v instanceof String)) {
-            throw new IllegalArgumentException("Chaîne JSON obligatoire manquante : " + key);
+            throw new IllegalArgumentException("Missing required JSON string: " + key);
         }
         return (String) v;
     }
@@ -474,7 +474,7 @@ public final class HospitalWeekJsonCodec {
     private static long requireLong(Map<String, Object> m, String key) {
         Object v = m.get(key);
         if (!(v instanceof Number)) {
-            throw new IllegalArgumentException("Entier JSON obligatoire manquant : " + key);
+            throw new IllegalArgumentException("Missing required JSON integer: " + key);
         }
         return ((Number) v).longValue();
     }
@@ -482,7 +482,7 @@ public final class HospitalWeekJsonCodec {
     private static int requireInt(Map<String, Object> m, String key) {
         Object v = m.get(key);
         if (!(v instanceof Number)) {
-            throw new IllegalArgumentException("Entier JSON obligatoire manquant : " + key);
+            throw new IllegalArgumentException("Missing required JSON integer: " + key);
         }
         return ((Number) v).intValue();
     }
@@ -491,7 +491,7 @@ public final class HospitalWeekJsonCodec {
         List<String> result = new ArrayList<>();
         for (Object o : list) {
             if (!(o instanceof String)) {
-                throw new IllegalArgumentException("Chaîne attendue dans tableau.");
+                throw new IllegalArgumentException("Expected a string in the array.");
             }
             result.add((String) o);
         }
@@ -567,7 +567,7 @@ public final class HospitalWeekJsonCodec {
 
         Object parseValue() {
             skipWs();
-            if (pos >= s.length()) throw new IllegalArgumentException("Fin de JSON inattendue.");
+            if (pos >= s.length()) throw new IllegalArgumentException("Unexpected end of JSON.");
             char c = s.charAt(pos);
             switch (c) {
                 case '{': return parseObject();
@@ -580,7 +580,7 @@ public final class HospitalWeekJsonCodec {
                     if (c == '-' || (c >= '0' && c <= '9')) {
                         return parseNumber();
                     }
-                    throw new IllegalArgumentException("Caractère JSON inattendu '" + c + "' à l'index " + pos);
+                    throw new IllegalArgumentException("Unexpected JSON character '" + c + "' at index " + pos);
             }
         }
 
@@ -622,7 +622,7 @@ public final class HospitalWeekJsonCodec {
                 char c = s.charAt(pos++);
                 if (c == '"') return sb.toString();
                 if (c == '\\') {
-                    if (pos >= s.length()) throw new IllegalArgumentException("Échappement JSON incomplet.");
+                    if (pos >= s.length()) throw new IllegalArgumentException("Incomplete JSON escape.");
                     char esc = s.charAt(pos++);
                     switch (esc) {
                         case '"':
@@ -641,13 +641,13 @@ public final class HospitalWeekJsonCodec {
                             pos += 4;
                             break;
                         default:
-                            throw new IllegalArgumentException("Échappement JSON invalide : \\" + esc);
+                            throw new IllegalArgumentException("Invalid JSON escape: \\" + esc);
                     }
                 } else {
                     sb.append(c);
                 }
             }
-            throw new IllegalArgumentException("Chaîne JSON non fermée.");
+            throw new IllegalArgumentException("Unterminated JSON string.");
         }
 
         private Number parseNumber() {
@@ -671,7 +671,7 @@ public final class HospitalWeekJsonCodec {
         }
 
         private Object parseLiteral(String lit, Object value) {
-            if (!s.startsWith(lit, pos)) throw new IllegalArgumentException("Mot-clé JSON invalide à " + pos);
+            if (!s.startsWith(lit, pos)) throw new IllegalArgumentException("Invalid JSON keyword at " + pos);
             pos += lit.length();
             return value;
         }
@@ -684,7 +684,7 @@ public final class HospitalWeekJsonCodec {
 
         private void expect(char c) {
             if (pos >= s.length() || s.charAt(pos) != c) {
-                throw new IllegalArgumentException("Attendu '" + c + "' à l'index " + pos);
+                throw new IllegalArgumentException("Expected '" + c + "' at index " + pos);
             }
             pos++;
         }

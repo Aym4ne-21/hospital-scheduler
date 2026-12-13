@@ -18,9 +18,9 @@ import java.util.*;
 public final class InstanceGenerator {
 
     public enum Profile {
-        FAISABLE("Faisable (témoin garanti 0 conflit)"),
-        EQUILIBRE("Équilibré (aléatoire réaliste)"),
-        STRESS("Stress (charge élevée)");
+        FAISABLE("Feasible (a conflict-free timetable exists)"),
+        EQUILIBRE("Balanced (realistic random data)"),
+        STRESS("Stress (high demand)");
 
         private final String label;
         Profile(String label) { this.label = label; }

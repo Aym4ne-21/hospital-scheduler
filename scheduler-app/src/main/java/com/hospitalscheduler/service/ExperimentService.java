@@ -69,7 +69,7 @@ public final class ExperimentService {
                 var budget = configuration.stoppingPolicy();
                 for (long seed : ExperimentRunner.DEFAULT_TWENTY_SEEDS) {
                     if (cancelled.getAsBoolean()) break;
-                    progress.accept(label + " · " + configuration.algorithmId() + " · graine " + seed);
+                    progress.accept(label + " · " + configuration.algorithmId() + " · seed " + seed);
                     var actual = new OptimizationConfiguration(configuration.algorithmId(), seed, budget.maxIterations(),
                             budget.maxActiveTime(), budget.maxStagnantIterations(), configuration.weights(),
                             "saved-schedule.v1", configuration.engineConfigJson());
@@ -100,7 +100,7 @@ public final class ExperimentService {
         String settings = "{\"rawCsv\":" + HospitalWeekJsonCodec.quoteJson(raw) + ",\"optima\":{"
                 + optima.entrySet().stream().map(e -> HospitalWeekJsonCodec.quoteJson(e.getKey()) + ":" + e.getValue())
                 .collect(java.util.stream.Collectors.joining(",")) + "},\"cancelled\":" + cancelled.getAsBoolean() + "}";
-        experiments.save(new ExperimentSnapshot(code, "Comparaison des algorithmes", settings, inputs, saved));
+        experiments.save(new ExperimentSnapshot(code, "Algorithm comparison", settings, inputs, saved));
         return new Report(code, List.copyOf(rows), runner.summarizeAndRank(rows, optima));
     }
 
@@ -109,7 +109,7 @@ public final class ExperimentService {
     }
 
     public Report load(String code) {
-        var stored = experiments.load(code).orElseThrow(() -> new NoSuchElementException("Expérience introuvable"));
+        var stored = experiments.load(code).orElseThrow(() -> new NoSuchElementException("Experiment not found"));
         var settings = HospitalWeekJsonCodec.parseObjectJson(stored.snapshot().settingsJson());
         var rawRows = CsvExporter.readRawRuns((String)settings.get("rawCsv"));
         Map<String, List<FitnessBreakdown>> histories = new HashMap<>();

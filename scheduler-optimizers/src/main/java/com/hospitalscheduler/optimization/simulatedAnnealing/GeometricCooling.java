@@ -16,13 +16,13 @@ public final class GeometricCooling implements CoolingSchedule {
 
     public GeometricCooling(double initialTemperature, double alpha, double minTemperature) {
         if (!Double.isFinite(initialTemperature) || initialTemperature <= 0.0) {
-            throw new IllegalArgumentException("La température initiale T0 doit être strictement positive.");
+            throw new IllegalArgumentException("Initial temperature must be greater than zero.");
         }
         if (!Double.isFinite(alpha) || alpha <= 0.0 || alpha >= 1.0) {
-            throw new IllegalArgumentException("Le taux alpha doit être strictement compris entre 0 et 1.");
+            throw new IllegalArgumentException("Cooling rate must be strictly between 0 and 1.");
         }
         if (!Double.isFinite(minTemperature) || minTemperature <= 0.0 || minTemperature > initialTemperature) {
-            throw new IllegalArgumentException("La température minimale doit être dans (0, T0].");
+            throw new IllegalArgumentException("Minimum temperature must be in (0, T0].");
         }
         this.initialTemperature = initialTemperature;
         this.alpha = alpha;
@@ -52,7 +52,7 @@ public final class GeometricCooling implements CoolingSchedule {
     @Override
     public double temperatureAt(int iteration) {
         if (iteration < 0) {
-            throw new IllegalArgumentException("L'itération ne peut pas être négative.");
+            throw new IllegalArgumentException("Iteration cannot be negative.");
         }
         double raw = initialTemperature * Math.pow(alpha, iteration);
         if (raw < minTemperature) {

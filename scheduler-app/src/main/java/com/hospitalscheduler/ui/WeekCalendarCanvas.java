@@ -40,9 +40,9 @@ public final class WeekCalendarCanvas extends Canvas {
     public static final int END_HOUR = 18;
     public static final int DAYS_COUNT = 5;
 
-    private static final String[] DAY_LABELS = {"Lun", "Mar", "Mer", "Jeu", "Ven"};
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM");
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final String[] DAY_LABELS = {"Mon", "Tue", "Wed", "Thu", "Fri"};
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ENGLISH);
 
     /** Bloc rectangulaire calculé pour un rendez-vous (utilisé pour le dessin et le survol). */
     private static final class PlacedBlock {
@@ -265,6 +265,13 @@ public final class WeekCalendarCanvas extends Canvas {
             OptimizationProblem problem,
             Schedule schedule,
             FitnessEvaluator evaluator) {
+        if (this.schedule != schedule) {
+            hoveredBlock = null;
+            selectedAppointment = null;
+            pressedAppointment = null;
+            dragging = false;
+            dragPreviewStart = null;
+        }
         this.weekStartMonday = DemoInstanceFactory.ensureMonday(weekStartMonday);
         this.problem = problem;
         this.schedule = (schedule != null) ? schedule : new Schedule(List.of());
@@ -335,7 +342,7 @@ public final class WeekCalendarCanvas extends Canvas {
 
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 12));
         gc.setFill(Color.web("#64748B"));
-        gc.fillText("Horaire", 14, 27);
+        gc.fillText("Time", 14, 27);
 
         gc.setFill(Color.web("#334155"));
         for (int day = 0; day < DAYS_COUNT; day++) {
@@ -455,7 +462,7 @@ public final class WeekCalendarCanvas extends Canvas {
         gc.setLineDashes(0);
         gc.setFont(Font.font("Segoe UI", FontWeight.BOLD, 11));
         gc.setFill(Color.web("#0F766E"));
-        gc.fillText("Déposer à " + targetStart.format(TIME_FMT) + " — " + appt.getRequest().getPatient().getName(), x + 8, y + 16);
+        gc.fillText("Drop at " + targetStart.format(TIME_FMT) + " — " + appt.getRequest().getPatient().getName(), x + 8, y + 16);
         gc.restore();
     }
 
@@ -499,9 +506,9 @@ public final class WeekCalendarCanvas extends Canvas {
         boolean isLocked = lockedRequestIds.contains(appt.getRequest().getId());
         String badgeText;
         if (inConflict) {
-            badgeText = "! CONFLIT";
+            badgeText = "! CONFLICT";
         } else if (isLocked) {
-            badgeText = "VERROU";
+            badgeText = "LOCKED";
         } else if (urgency == 3) {
             badgeText = "URGENT";
         } else if (urgency == 2) {
@@ -532,9 +539,9 @@ public final class WeekCalendarCanvas extends Canvas {
 
         gc.setFont(Font.font("Segoe UI", FontWeight.NORMAL, 11));
         gc.setFill(Color.web("#334155"));
-        gc.fillText("Spécialité : " + appt.getRequest().getSpecialty(), tx, cy + 58);
-        gc.fillText("Médecin : " + appt.getDoctor().getName(), tx, cy + 75);
-        gc.fillText("Salle : " + appt.getRoom().getName(), tx, cy + 92);
+        gc.fillText("Specialty: " + appt.getRequest().getSpecialty(), tx, cy + 58);
+        gc.fillText("Doctor: " + appt.getDoctor().getName(), tx, cy + 75);
+        gc.fillText("Room: " + appt.getRoom().getName(), tx, cy + 92);
     }
 
     // [NOTE] Regroupe les rendez-vous d'une journée qui se chevauchent dans le temps afin de les placer côte à côte.
@@ -679,7 +686,7 @@ public final class WeekCalendarCanvas extends Canvas {
             gc.setFill(inConflict ? Color.web("#B91C1C") : Color.web("#475569"));
             String line2 = appt.getDoctor().getName() + " • " + appt.getRoom().getName();
             if (inConflict) {
-                line2 = "! CONFLIT • " + line2;
+                line2 = "! CONFLICT • " + line2;
             }
             gc.fillText(truncate(line2, maxChars + 2), x + 7, y + 25);
         }
@@ -745,7 +752,7 @@ public final class WeekCalendarCanvas extends Canvas {
 
             gc.setFont(Font.font("Segoe UI", FontWeight.SEMI_BOLD, 10));
             gc.setFill(Color.web("#64748B"));
-            String label = (endMin - startMin <= 60) ? "Pause déjeuner" : "Indisponible / Absence";
+            String label = (endMin - startMin <= 60) ? "Lunch break" : "Unavailable / absent";
             gc.fillText(label, x + 8, y + 16);
         }
     }

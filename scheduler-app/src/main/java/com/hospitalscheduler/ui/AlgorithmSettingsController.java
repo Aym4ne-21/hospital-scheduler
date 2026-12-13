@@ -49,8 +49,8 @@ public final class AlgorithmSettingsController {
     private final TextField saT0Field = new TextField("100.0");
     private final TextField saAlphaField = new TextField("0.95");
     private final ComboBox<String> saCoolingCombo = new ComboBox<>();
-    private final CheckBox saAutoCalibrateCheck = new CheckBox("Calibration automatique de T0");
-    private final CheckBox saReheatingCheck = new CheckBox("Activer réchauffage en cas de stagnation");
+    private final CheckBox saAutoCalibrateCheck = new CheckBox("Calibrate initial temperature automatically");
+    private final CheckBox saReheatingCheck = new CheckBox("Reheat when progress stalls");
 
     // Hill Climbing
     private final ComboBox<String> hcVariantCombo = new ComboBox<>();
@@ -66,8 +66,8 @@ public final class AlgorithmSettingsController {
 
     // Recherche Tabou
     private final Spinner<Integer> tabuTenureSpinner = new Spinner<>(5, 100, 15);
-    private final CheckBox tabuAspirationCheck = new CheckBox("Activer critère d'aspiration");
-    private final CheckBox tabuDiversificationCheck = new CheckBox("Activer diversification sur stagnation");
+    private final CheckBox tabuAspirationCheck = new CheckBox("Allow tabu moves that improve the best result");
+    private final CheckBox tabuDiversificationCheck = new CheckBox("Diversify when progress stalls");
 
     // Poids fitness souple
     private final Slider urgencyWeightSlider = new Slider(0, 10, 5);
@@ -100,9 +100,9 @@ public final class AlgorithmSettingsController {
         rootNode.setStyle("-fx-background-color: transparent;");
 
         VBox headerBox = new VBox(3);
-        Label title = new Label("Optimisation & Paramètres des Algorithmes");
+        Label title = new Label("Optimization settings");
         title.getStyleClass().add("page-title");
-        Label subtitle = new Label("Choisissez une méthode d'optimisation, ajustez ses paramètres et lancez le calcul du planning.");
+        Label subtitle = new Label("Choose an algorithm, adjust its settings, then run it below.");
         subtitle.getStyleClass().add("page-subtitle");
         headerBox.getChildren().addAll(title, subtitle);
 
@@ -111,30 +111,30 @@ public final class AlgorithmSettingsController {
         methodCard.getStyleClass().add("card");
         methodCard.setPadding(new Insets(18, 20, 18, 20));
 
-        Label methodLbl = new Label("Méthode d'optimisation");
+        Label methodLbl = new Label("Algorithm");
         methodLbl.getStyleClass().add("card-title");
         methodCombo.getItems().addAll(
-                "1. Glouton (Disponible)",
-                "2. Branch and Bound — Exact <= 15 (Disponible)",
-                "3. Recuit Simulé (Disponible)",
-                "4. Hill Climbing (Disponible)",
-                "5. Recherche Tabou (Disponible)",
-                "6. Algorithme Génétique (Disponible)",
-                "7. Algorithme Mémétique (Disponible)"
+                "1. Greedy",
+                "2. Branch and Bound (up to 15 requests)",
+                "3. Simulated Annealing",
+                "4. Hill Climbing",
+                "5. Tabu Search",
+                "6. Genetic Algorithm",
+                "7. Memetic Algorithm"
         );
-        methodCombo.setValue("1. Glouton (Disponible)");
+        methodCombo.setValue("1. Greedy");
         methodCombo.setPrefWidth(390);
 
         setupSpecificMethodPanels();
 
         methodCombo.setOnAction(e -> {
             String val = methodCombo.getValue();
-            if (val.contains("Recuit")) showPanel(saParamsBox);
+            if (val.contains("Annealing")) showPanel(saParamsBox);
             else if (val.contains("Hill")) showPanel(hcParamsBox);
-            else if (val.contains("Génétique")) showPanel(gaParamsBox);
-            else if (val.contains("Tabou")) showPanel(tabuParamsBox);
+            else if (val.contains("Genetic")) showPanel(gaParamsBox);
+            else if (val.contains("Tabu")) showPanel(tabuParamsBox);
             else if (val.contains("Branch")) showPanel(bbParamsBox);
-            else if (val.contains("Mémétique")) showPanel(gaParamsBox);
+            else if (val.contains("Memetic")) showPanel(gaParamsBox);
             else showPanel(greedyParamsBox);
             updateJsonPreview();
         });
@@ -147,7 +147,7 @@ public final class AlgorithmSettingsController {
         coreParamsBox.setPadding(new Insets(18, 20, 18, 20));
         HBox.setHgrow(coreParamsBox, Priority.ALWAYS);
 
-        Label coreLbl = new Label("Budget & Reproductibilité");
+        Label coreLbl = new Label("Stopping limits and reproducibility");
         coreLbl.getStyleClass().add("card-title");
 
         maxIterationsSpinner.setEditable(true);
@@ -163,13 +163,13 @@ public final class AlgorithmSettingsController {
         GridPane coreGrid = new GridPane();
         coreGrid.setHgap(14);
         coreGrid.setVgap(10);
-        coreGrid.add(new Label("Graine aléatoire :"), 0, 0);
+        coreGrid.add(new Label("Random seed:"), 0, 0);
         coreGrid.add(seedField, 1, 0);
-        coreGrid.add(new Label("Itérations maximum :"), 0, 1);
+        coreGrid.add(new Label("Maximum iterations:"), 0, 1);
         coreGrid.add(maxIterationsSpinner, 1, 1);
-        coreGrid.add(new Label("Budget temps (secondes) :"), 0, 2);
+        coreGrid.add(new Label("Time limit (seconds):"), 0, 2);
         coreGrid.add(maxTimeSecondsSpinner, 1, 2);
-        coreGrid.add(new Label("Sans amélioration (0 = désactivé) :"), 0, 3);
+        coreGrid.add(new Label("Iterations without improvement (0 = off):"), 0, 3);
         coreGrid.add(stagnationSpinner, 1, 3);
         stagnationSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
         coreParamsBox.getChildren().addAll(coreLbl, coreGrid);
@@ -179,7 +179,7 @@ public final class AlgorithmSettingsController {
         weightsBox.setPadding(new Insets(18, 20, 18, 20));
         HBox.setHgrow(weightsBox, Priority.ALWAYS);
 
-        Label weightsLbl = new Label("Pondération de la Qualité du Planning");
+        Label weightsLbl = new Label("Timetable quality weights");
         weightsLbl.getStyleClass().add("card-title");
 
         configureSlider(urgencyWeightSlider);
@@ -189,11 +189,11 @@ public final class AlgorithmSettingsController {
         GridPane wg = new GridPane();
         wg.setHgap(14);
         wg.setVgap(8);
-        wg.add(new Label("Priorité Urgence :"), 0, 0);
+        wg.add(new Label("Urgent patient waiting time:"), 0, 0);
         wg.add(urgencyWeightSlider, 1, 0);
-        wg.add(new Label("Réduction des trous :"), 0, 1);
+        wg.add(new Label("Gaps between appointments:"), 0, 1);
         wg.add(idleGapsWeightSlider, 1, 1);
-        wg.add(new Label("Équilibre de charge :"), 0, 2);
+        wg.add(new Label("Workload balance:"), 0, 2);
         wg.add(balanceWeightSlider, 1, 2);
         weightsBox.getChildren().addAll(weightsLbl, wg);
 
@@ -203,7 +203,7 @@ public final class AlgorithmSettingsController {
         VBox jsonBox = new VBox(8);
         jsonBox.getStyleClass().add("card");
         jsonBox.setPadding(new Insets(16, 20, 16, 20));
-        Label jsonLbl = new Label("Résumé de la configuration (JSON)");
+        Label jsonLbl = new Label("Configuration summary (JSON)");
         jsonLbl.getStyleClass().add("card-title");
         jsonPreviewArea.setEditable(false);
         jsonPreviewArea.setPrefRowCount(3);
@@ -232,19 +232,19 @@ public final class AlgorithmSettingsController {
         String titleStyle = "-fx-font-weight: bold; -fx-text-fill: #334155;";
 
         greedyParamsBox.setStyle(panelStyle);
-        Label grTitle = new Label("Glouton : trie les demandes par urgence décroissante puis place chacune sur le premier créneau libre de 15 min.");
+        Label grTitle = new Label("Greedy: schedule the most urgent requests first, using the earliest available slot on the 15-minute grid.");
         grTitle.setWrapText(true);
         grTitle.setStyle(titleStyle);
         greedyParamsBox.getChildren().add(grTitle);
 
         bbParamsBox.setStyle(panelStyle);
-        Label bbTitle = new Label("Branch and Bound (Exact) : recommandé pour les petites instances (<= 15 demandes) avec preuve d'optimalité ou d'infaisabilité.");
+        Label bbTitle = new Label("Branch and Bound: exact search for small instances (up to 15 requests). A completed search can prove optimality or infeasibility.");
         bbTitle.setWrapText(true);
         bbTitle.setStyle(titleStyle);
         bbParamsBox.getChildren().add(bbTitle);
 
         saParamsBox.setStyle(panelStyle);
-        Label saTitle = new Label("Paramètres du Recuit Simulé :");
+        Label saTitle = new Label("Simulated Annealing settings:");
         saTitle.setStyle(titleStyle);
         saCoolingCombo.getItems().addAll("GEOMETRIC", "LINEAR");
         saCoolingCombo.setValue("GEOMETRIC");
@@ -257,25 +257,25 @@ public final class AlgorithmSettingsController {
         GridPane saGrid = new GridPane();
         saGrid.setHgap(15);
         saGrid.setVgap(8);
-        saGrid.add(new Label("Température initiale (T0 > 0) :"), 0, 0);
+        saGrid.add(new Label("Initial temperature (T0 > 0):"), 0, 0);
         saGrid.add(saT0Field, 1, 0);
-        saGrid.add(new Label("Taux refroidissement (0 < alpha < 1) :"), 0, 1);
+        saGrid.add(new Label("Cooling rate (0 < alpha < 1):"), 0, 1);
         saGrid.add(saAlphaField, 1, 1);
-        saGrid.add(new Label("Schéma refroidissement :"), 0, 2);
+        saGrid.add(new Label("Cooling schedule:"), 0, 2);
         saGrid.add(saCoolingCombo, 1, 2);
         saParamsBox.getChildren().addAll(saTitle, saGrid, saAutoCalibrateCheck, saReheatingCheck);
 
         hcParamsBox.setStyle(panelStyle);
-        Label hcTitle = new Label("Paramètres du Hill Climbing :");
+        Label hcTitle = new Label("Hill Climbing settings:");
         hcTitle.setStyle(titleStyle);
         hcVariantCombo.getItems().addAll("STEEPEST_DESCENT", "FIRST_IMPROVEMENT");
         hcVariantCombo.setValue("STEEPEST_DESCENT");
         hcVariantCombo.setOnAction(e -> updateJsonPreview());
         hcRestartsSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
-        hcParamsBox.getChildren().addAll(hcTitle, new HBox(15, new Label("Variante :"), hcVariantCombo, new Label("Restarts :"), hcRestartsSpinner));
+        hcParamsBox.getChildren().addAll(hcTitle, new HBox(15, new Label("Variant:"), hcVariantCombo, new Label("Restarts :"), hcRestartsSpinner));
 
         gaParamsBox.setStyle(panelStyle);
-        Label gaTitle = new Label("Paramètres de l'Algorithme Génétique :");
+        Label gaTitle = new Label("Genetic Algorithm settings:");
         gaTitle.setStyle(titleStyle);
         gaCrossoverCombo.getItems().addAll("ONE_POINT", "UNIFORM");
         gaCrossoverCombo.setValue("ONE_POINT");
@@ -291,12 +291,12 @@ public final class AlgorithmSettingsController {
         gaSelectionCombo.setOnAction(e -> updateJsonPreview());
         gaParamsBox.getChildren().addAll(gaTitle,
                 new HBox(15, new Label("Population :"), gaPopulationSpinner, new Label("Mutation :"), gaMutationRateField),
-                new HBox(15, new Label("Croisement :"), gaCrossoverCombo, new Label("Sélection :"), gaSelectionCombo),
-                new HBox(15, new Label("Taux de croisement :"), gaCrossoverRateField, new Label("Population initiale :"), gaInitializationCombo),
-                new Label("Mémétique : mêmes réglages, avec amélioration locale des meilleurs enfants."));
+                new HBox(15, new Label("Crossover:"), gaCrossoverCombo, new Label("Selection:"), gaSelectionCombo),
+                new HBox(15, new Label("Crossover rate:"), gaCrossoverRateField, new Label("Initial population:"), gaInitializationCombo),
+                new Label("Memetic: the same settings, with local improvement of the best offspring."));
 
         tabuParamsBox.setStyle(panelStyle);
-        Label tabuTitle = new Label("Paramètres de la Recherche Tabou :");
+        Label tabuTitle = new Label("Tabu Search settings:");
         tabuTitle.setStyle(titleStyle);
         tabuAspirationCheck.setSelected(true);
         tabuTenureSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
@@ -338,11 +338,11 @@ public final class AlgorithmSettingsController {
     public ScheduleSnapshot.Algorithm buildAlgorithmMetadata() {
         String val = methodCombo.getValue();
         if (val.contains("Branch")) return new ScheduleSnapshot.Algorithm("bb.v1", "Branch and Bound", "1");
-        if (val.contains("Recuit")) return new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1");
+        if (val.contains("Annealing")) return new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1");
         if (val.contains("Hill")) return new ScheduleSnapshot.Algorithm("hc.v1", "Hill Climbing", "1");
-        if (val.contains("Génétique")) return new ScheduleSnapshot.Algorithm("ga.v1", "Genetic Algorithm", "1");
-        if (val.contains("Tabou")) return new ScheduleSnapshot.Algorithm("tabu.v1", "Tabu Search", "1");
-        if (val.contains("Mémétique")) return new ScheduleSnapshot.Algorithm("memetic.v1", "Memetic Algorithm", "1");
+        if (val.contains("Genetic")) return new ScheduleSnapshot.Algorithm("ga.v1", "Genetic Algorithm", "1");
+        if (val.contains("Tabu")) return new ScheduleSnapshot.Algorithm("tabu.v1", "Tabu Search", "1");
+        if (val.contains("Memetic")) return new ScheduleSnapshot.Algorithm("memetic.v1", "Memetic Algorithm", "1");
         return new ScheduleSnapshot.Algorithm("greedy.v1", "Greedy", "1");
     }
 
@@ -485,9 +485,9 @@ public final class AlgorithmSettingsController {
     // [NOTE] Vérifie que tous les champs numériques (graine, T0, alpha, mutation) sont dans des bornes valides.
     public String validateInputs() {
         double crossover = parseDoubleOrDefault(gaCrossoverRateField.getText(), -1);
-        if ((methodCombo.getValue().contains("Génétique") || methodCombo.getValue().contains("Mémétique"))
+        if ((methodCombo.getValue().contains("Genetic") || methodCombo.getValue().contains("Memetic"))
                 && (!Double.isFinite(crossover) || crossover < 0 || crossover > 1))
-            return "Le taux de croisement doit être compris entre 0 et 1.";
+            return "Crossover rate must be between 0 and 1.";
         return validateParameters(
                 seedField.getText(),
                 methodCombo.getValue(),
@@ -504,22 +504,22 @@ public final class AlgorithmSettingsController {
             String saAlphaText,
             String gaMutationText) {
         if (seedText == null || seedText.trim().isEmpty()) {
-            return "Erreur : la graine doit être un nombre entier valide.";
+            return "Random seed must be a valid whole number.";
         }
         try {
             Long.parseLong(seedText.trim());
         } catch (NumberFormatException e) {
-            return "Erreur : la graine doit être un nombre entier valide.";
+            return "Random seed must be a valid whole number.";
         }
-        if (methodLabel != null && methodLabel.contains("Recuit")) {
+        if (methodLabel != null && methodLabel.contains("Annealing")) {
             double t0 = parseDoubleOrDefault(saT0Text, -1);
             double alpha = parseDoubleOrDefault(saAlphaText, -1);
-            if (!Double.isFinite(t0) || t0 <= 0) return "Erreur : T0 doit être strictement positif (> 0).";
-            if (!Double.isFinite(alpha) || alpha <= 0 || alpha >= 1) return "Erreur : alpha doit être compris strictement entre 0 et 1.";
+            if (!Double.isFinite(t0) || t0 <= 0) return "Initial temperature must be greater than zero.";
+            if (!Double.isFinite(alpha) || alpha <= 0 || alpha >= 1) return "Cooling rate must be strictly between 0 and 1.";
         }
-        if (methodLabel != null && (methodLabel.contains("Génétique") || methodLabel.contains("Mémétique"))) {
+        if (methodLabel != null && (methodLabel.contains("Genetic") || methodLabel.contains("Memetic"))) {
             double mut = parseDoubleOrDefault(gaMutationText, -1);
-            if (!Double.isFinite(mut) || mut < 0 || mut > 1) return "Erreur : le taux de mutation doit être compris entre 0 et 1.";
+            if (!Double.isFinite(mut) || mut < 0 || mut > 1) return "Mutation rate must be between 0 and 1.";
         }
         return "";
     }

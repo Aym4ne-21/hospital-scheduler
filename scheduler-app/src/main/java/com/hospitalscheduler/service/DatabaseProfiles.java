@@ -14,7 +14,7 @@ public final class DatabaseProfiles {
     public DatabaseProfiles(Path file) {
         this.file = file;
         if (Files.isRegularFile(file)) try (var input=Files.newInputStream(file)) { values.load(input); }
-        catch (IOException e) { throw new IllegalStateException("Impossible de lire les profils PostgreSQL",e); }
+        catch (IOException e) { throw new IllegalStateException("Could not read PostgreSQL profiles",e); }
     }
     public static Path defaultPath() {
         return Path.of(System.getProperty("scheduler.database.config", Path.of(System.getProperty("user.home"),".config","hospital-scheduler","databases.properties").toString()));

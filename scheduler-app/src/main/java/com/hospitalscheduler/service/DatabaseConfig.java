@@ -27,15 +27,15 @@ public final class DatabaseConfig {
             input="jdbc:postgresql://"+uri.getHost()+(uri.getPort()<0?"":":"+uri.getPort())+uri.getRawPath()
                     +(uri.getRawQuery()==null?"":"?"+uri.getRawQuery());
         }
-        if(!input.startsWith("jdbc:postgresql://"))throw new IllegalArgumentException("Utilisez une URL PostgreSQL ou JDBC PostgreSQL.");
+        if(!input.startsWith("jdbc:postgresql://"))throw new IllegalArgumentException("Use a PostgreSQL or JDBC PostgreSQL URL.");
         URI endpoint=URI.create(input.substring(5));
-        if(endpoint.getHost()==null||endpoint.getRawUserInfo()!=null)throw new IllegalArgumentException("Renseignez l'utilisateur et le mot de passe dans leurs champs séparés.");
+        if(endpoint.getHost()==null||endpoint.getRawUserInfo()!=null)throw new IllegalArgumentException("Enter the username and password in their separate fields.");
         this.remote=remote||endpoint.getHost().contains("supabase.");
         if(this.remote) {
             String mode=Arrays.stream(Optional.ofNullable(endpoint.getRawQuery()).orElse("").split("&"))
                     .filter(p->p.startsWith("sslmode=")).map(p->p.substring(8)).findFirst().orElse("");
             if(!mode.isEmpty()&&!Set.of("require","verify-ca","verify-full").contains(mode))
-                throw new IllegalArgumentException("La connexion distante exige SSL (sslmode=require ou verify-full).");
+                throw new IllegalArgumentException("Remote connections require SSL (sslmode=require or verify-full).");
             if(mode.isEmpty())input=option(input,"sslmode=require");
             if(endpoint.getPort()==6543&&!input.contains("prepareThreshold="))input=option(input,"prepareThreshold=0");
         }
@@ -50,7 +50,7 @@ public final class DatabaseConfig {
     }
     public String getJdbcUrl(){return jdbcUrl;} public String getUser(){return user;} public String getPassword(){return password;}
     public boolean isRemote(){return remote;}
-    public String displayName(){return remote?"Supabase / distant":"PostgreSQL local";}
+    public String displayName(){return remote?"Supabase / remote":"Local PostgreSQL";}
     public DataSource createDataSource(){
         var ds=new PGSimpleDataSource();ds.setURL(jdbcUrl);ds.setUser(user);ds.setPassword(password);
         ds.setConnectTimeout(5);ds.setSocketTimeout(30);ds.setApplicationName("Hospital Scheduler");return ds;
@@ -58,7 +58,7 @@ public final class DatabaseConfig {
     public static void testConnection(DataSource dataSource)throws SQLException{
         try(var c=dataSource.getConnection();var s=c.prepareStatement("SELECT to_regclass('hospital.hospital'),to_regclass('hospital.confirmed_appointment'),to_regclass('hospital.experiment')");var r=s.executeQuery()){
             if(!r.next()||r.getString(1)==null||r.getString(2)==null||r.getString(3)==null)
-                throw new SQLException("La base ne contient pas le schéma complet. Appliquez V001 à V003.");
+                throw new SQLException("The database schema is incomplete. Apply migrations V001 to V003.");
         }
     }
 }

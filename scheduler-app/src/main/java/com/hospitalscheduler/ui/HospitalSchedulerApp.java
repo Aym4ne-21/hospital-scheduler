@@ -19,6 +19,7 @@ public final class HospitalSchedulerApp extends Application {
     // [NOTE] Charge Dashboard.fxml, applique hospital-theme.css et ouvre l'application en plein écran.
     @Override
     public void start(Stage primaryStage) throws Exception {
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         try (var font = getClass().getResourceAsStream("/fonts/Inter.ttf")) {
             if (font != null) javafx.scene.text.Font.loadFont(font, 13);
         }
@@ -29,7 +30,7 @@ public final class HospitalSchedulerApp extends Application {
         Scene scene = new Scene(root, screenBounds.getWidth(), screenBounds.getHeight());
         UiIcons.applyTheme(scene);
 
-        primaryStage.setTitle("Hospital Scheduler — Planification Hospitalière");
+        primaryStage.setTitle("Hospital Scheduler — Appointment Planning");
         primaryStage.setScene(scene);
         primaryStage.setResizable(true);
         primaryStage.setMinWidth(900);
