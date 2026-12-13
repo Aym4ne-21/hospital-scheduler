@@ -26,7 +26,7 @@ class SharedIntegrationContractsTest {
     }
     @Test void registryKeepsIdsCreatesIndependentEnginesAndRejectsUnsupportedOptions() {
         OptimizerRegistry registry = OptimizerRegistry.implemented();
-        assertEquals(List.of("bb.v1", "ga.v1", "greedy.v1", "hc.v1", "tabu.v1"), registry.algorithms().stream().map(a -> a.code()).toList());
+        assertEquals(List.of("bb.v1", "ga.v1", "greedy.v1", "hc.v1", "sa.v1", "tabu.v1"), registry.algorithms().stream().map(a -> a.code()).toList());
         assertNotSame(registry.create("greedy.v1", monday, "{}"), registry.create("greedy.v1", monday, "{}"));
         assertThrows(IllegalArgumentException.class, () -> registry.create("memetic.v1", monday, "{}"));
         assertThrows(IllegalArgumentException.class, () -> registry.create("greedy.v1", monday, "{\"ignored\":1}"));

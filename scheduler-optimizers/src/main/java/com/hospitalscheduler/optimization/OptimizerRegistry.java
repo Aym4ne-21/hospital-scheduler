@@ -54,7 +54,10 @@ public final class OptimizerRegistry {
                         OptimizationConfigurationCodec::hillClimbingConfig,
                         (LocalDate monday, OptimizationConfigurationCodec.HillClimbingSettings config) ->
                                 new HillClimbingOptimizer(new Neighborhood(monday), config.strategy(), config.maxRestarts(), config.restartSteps())),
-                TabuSearchOptimizer.registration()));
+                TabuSearchOptimizer.registration(),
+                new Registration<>(new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1"),
+                        OptimizationConfigurationCodec::annealingConfig,
+                        (LocalDate monday, OptimizationConfigurationCodec.AnnealingSettings config) -> config.create())));
     }
     public enum NoConfig { INSTANCE }
     private static NoConfig noConfig(String json) {

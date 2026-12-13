@@ -21,6 +21,7 @@ import com.hospitalscheduler.optimization.StoppingPolicy;
 import com.hospitalscheduler.optimization.common.EvaluatedSchedule;
 
 import java.time.Duration;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -133,13 +134,46 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
 
     // [NOTE] Convertit un FitnessBreakdown en énergie scalaire où 1 violation dure pèse plus que le coût souple.
     public static double energy(FitnessBreakdown fitness, double hardPenalty) {
-        Objects.requireNonNull(fitness);
-        return fitness.hardViolations() * hardPenalty + fitness.softCost();
+        validateEnergyInput(fitness, hardPenalty);
+        BigDecimal exact = new BigDecimal(hardPenalty).multiply(BigDecimal.valueOf(fitness.hardViolations()))
+                .add(new BigDecimal(fitness.softCost()));
+        double result = exact.doubleValue();
+        if (!Double.isFinite(result) || new BigDecimal(result).compareTo(exact) != 0)
+            throw new IllegalArgumentException("Scalar energy cannot be represented exactly; use delta instead");
+        return result;
     }
 
     // [NOTE] Calcule Delta = E(voisin) - E(courant). Delta < 0 signifie une amélioration.
     public static double delta(FitnessBreakdown current, FitnessBreakdown candidate, double hardPenalty) {
-        return energy(candidate, hardPenalty) - energy(current, hardPenalty);
+        validateEnergyInput(current, hardPenalty); validateEnergyInput(candidate, hardPenalty);
+        // Subtract before rounding: large H*M must not erase a same-H soft improvement.
+        if (current.hardViolations() == candidate.hardViolations()) return candidate.softCost() - current.softCost();
+        BigDecimal exact = new BigDecimal(hardPenalty)
+                .multiply(BigDecimal.valueOf((long) candidate.hardViolations() - current.hardViolations()))
+                .add(new BigDecimal(candidate.softCost())).subtract(new BigDecimal(current.softCost()));
+        double result = exact.doubleValue();
+        if (!Double.isFinite(result)) return Math.copySign(Double.MAX_VALUE, exact.signum());
+        return result == 0 && exact.signum() != 0 ? Math.copySign(Double.MIN_VALUE, exact.signum()) : result;
+    }
+
+    private static void validateEnergyInput(FitnessBreakdown fitness, double hardPenalty) {
+        Objects.requireNonNull(fitness);
+        if (!Double.isFinite(hardPenalty) || hardPenalty <= 0 || fitness.softCost() >= hardPenalty)
+            throw new IllegalArgumentException("SA requires finite positive M and every evaluated soft cost strictly below M");
+    }
+
+    /** Lexicographic transition cost, not a difference of absolute scalar potentials. */
+    static double transitionDelta(FitnessBreakdown current, FitnessBreakdown candidate, double hardPenalty) {
+        Objects.requireNonNull(current); Objects.requireNonNull(candidate);
+        if (!Double.isFinite(hardPenalty) || hardPenalty <= 0)
+            throw new IllegalArgumentException("Hard transition scale must be finite and positive");
+        long hardChange = (long) candidate.hardViolations() - current.hardViolations();
+        double softChange = candidate.softCost() - current.softCost();
+        if (hardChange == 0) return softChange;
+        // Both terms are nonnegative: no cancellation or sign reversal is possible.
+        double direction = Math.signum(hardChange);
+        double magnitude = hardPenalty * Math.abs(hardChange) + Math.max(0, direction * softChange);
+        return Math.copySign(Math.min(Double.MAX_VALUE, magnitude), direction);
     }
 
     // [NOTE] Probabilité de Metropolis : 1.0 si Delta <= 0, sinon exp(-Delta / T).
@@ -179,20 +213,19 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
             return fallbackTemperature;
         }
 
-        double positiveSum = 0.0;
+        double meanPositiveDelta = 0.0;
         int positiveCount = 0;
         for (Double d : sampleDeltas) {
             if (d != null && Double.isFinite(d) && d > 0.0) {
-                positiveSum += d;
                 positiveCount++;
+                meanPositiveDelta += (d - meanPositiveDelta) / positiveCount;
             }
         }
         if (positiveCount == 0) {
             return fallbackTemperature;
         }
-        double meanPositiveDelta = positiveSum / positiveCount;
         double calibrated = -meanPositiveDelta / Math.log(targetAcceptanceProbability);
-        return Math.max(1e-3, calibrated);
+        return Math.max(1e-3, Math.min(Double.MAX_VALUE, calibrated));
     }
 
     // [NOTE] Applique un réchauffage multiplicatif borné à maxTemperature (E20).
@@ -283,9 +316,8 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
             EvaluatedSchedule candidate = new EvaluatedSchedule(
                     neighborSchedule,
                     evaluator.evaluate(problem, neighborSchedule));
+            double d = transitionDelta(current.fitness(), candidate.fitness(), hardPenaltyWeight);
             tracker.recordEvaluation(candidate.schedule(), candidate.fitness());
-
-            double d = delta(current.fitness(), candidate.fitness(), hardPenaltyWeight);
             if (shouldAccept(d, temperature, random)) {
                 current = candidate;
             }
@@ -327,7 +359,7 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
             MoveDescriptor move = pickRandomMove(problem, initial.schedule(), unlockedIds, random);
             Schedule sampleSchedule = move.applyTo(initial.schedule(), problem, lockedIds);
             FitnessBreakdown sampleFit = evaluator.evaluate(problem, sampleSchedule);
-            deltas.add(delta(initial.fitness(), sampleFit, hardPenaltyWeight));
+            deltas.add(transitionDelta(initial.fitness(), sampleFit, hardPenaltyWeight));
         }
         return calibrateInitialTemperature(deltas, targetInitialAcceptance, coolingSchedule.initialTemperature());
     }

@@ -619,10 +619,10 @@ configs before factories are invoked. Factories must return a fresh engine for
 each run and retain no run-specific mutable state. Config parsers must reject unknown
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
-`implemented()` registers `greedy.v1`, `bb.v1`, `ga.v1`, `hc.v1` and `tabu.v1`. Greedy and B&B use typed
+`implemented()` registers `greedy.v1`, `bb.v1`, `ga.v1`, `hc.v1`, `tabu.v1` and `sa.v1`. Greedy and B&B use typed
 `NoConfig` and accept only an empty JSON object (with JSON whitespace inside). GA uses
-`GeneticConfig` (section 13). Reserved IDs `sa.v1` and `memetic.v1`
-remain outside the default catalog. Tabu Search uses its existing composable
+`GeneticConfig` (section 13). Reserved ID `memetic.v1`
+remains outside the default catalog. Tabu Search uses its existing composable
 `TabuSearchOptimizer.registration()`; its implementation and settings are unchanged.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
@@ -807,7 +807,7 @@ The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
 `engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
 `matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
 all fields shown in section 11.4; null is allowed only for absent stopping limits.
-Supported algorithms are Greedy, B&B, GA, Hill Climbing and Tabu Search. Greedy and B&B require an empty engine
+Supported algorithms are Greedy, B&B, GA, Hill Climbing, Tabu Search and Simulated Annealing. Greedy and B&B require an empty engine
 object; GA accepts the typed options in section 13. Hill Climbing accepts `strategy`
 (`STEEPEST_DESCENT` by default or `FIRST_IMPROVEMENT`), `maxRestarts` (default 0,
 nonnegative) and `restartSteps` (default 4, positive). Tabu Search reuses its existing
@@ -815,7 +815,54 @@ settings: `tenure` (default 15, positive), `aspiration` (default true),
 `diversification` (default true) and `diversificationAfter` (default 20, positive).
 Omitted options receive these defaults; canonical encoding records all effective settings.
 The Boolean Tabu options require JSON booleans. Stability mode remains restricted
-to the previously verified Greedy, B&B and GA engines; HC and Tabu reject that objective.
+to the previously verified Greedy, B&B and GA engines; HC, Tabu and SA reject that objective.
+SA uses the existing cooling and optimizer constructors with the following engine options:
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `cooling` | `GEOMETRIC` | `GEOMETRIC`, `LINEAR` |
+| `initialTemperature` | 100 | finite, positive |
+| `minTemperature` | 0.01 | finite, positive, at most initial temperature |
+| `alpha` | 0.95 | geometric only, strictly between 0 and 1 |
+| `step` | 1 | linear only, finite and positive |
+| `hardPenaltyWeight` | 10000 | finite and positive |
+| `autoCalibrateT0` | false | JSON boolean |
+| `targetInitialAcceptance` | 0.8 | strictly between 0 and 1 |
+| `calibrationSamples` | 20 | nonnegative integer |
+| `reheatingEnabled` | false | JSON boolean |
+| `reheatStagnationThreshold` | 50 | positive integer |
+| `reheatFactor` | 2 | finite, greater than 1 |
+| `maxReheats` | 3 | nonnegative integer |
+
+Canonical SA JSON includes all effective options and only the selected cooling rate.
+Unknown options, duplicate fields, wrong types and irrelevant cooling parameters are rejected.
+SA acceptance and calibration use the same lexicographic transition cost. Let `dH` and `dS`
+be candidate minus current fitness and P be the configured positive `hardPenaltyWeight`:
+
+- At equal H, the transition cost is `dS`, preserving ordinary soft-cost units.
+- Otherwise it is `sign(dH) * (P * abs(dH) + max(0, sign(dH) * dS))`.
+
+Opposing soft changes cannot cancel a hard change; reinforcing soft changes increase its
+magnitude. The sign therefore agrees with shared hard-first ordering for every valid
+FitnessBreakdown, independently of cost scale, repeated shifts or workload ratios. The
+two magnitude terms are nonnegative; overflow saturates to Double.MAX_VALUE without
+cancellation or sign reversal. Same-H subtraction of finite nonnegative costs remains
+finite and retains every representable strict improvement, including subnormal differences.
+The transition is antisymmetric. Metropolis acceptance remains `exp(-positiveCost/T)`,
+and calibration uses the mean of these same positive transition costs. Calibration avoids
+overflow and caps unrepresentable temperatures. No soft-cost ceiling or runtime bound rejection
+is imposed by the optimizer.
+
+This is a lexicographic transition rule, not a difference of one global scalar potential;
+it does not claim equilibrium sampling or detailed balance. Absolute scalar helpers
+`energy(...)` and `delta(...)` remain available for explicitly bounded scalar inputs,
+but are not used for optimization or calibration. Their existing validation remains intact.
+The shared hard-penalty estimate is not a general bound: waiting depends on the actual
+time horizon, idle cost counts each shift, and workload imbalance depends on assigned
+minutes divided by each positive net availability. Duplicating those fitness calculations
+to create an SA-specific bound is avoided. The shared rounded absolute scalar-energy
+method is also unsuitable for preserving very small same-H soft differences.
+
 Initialization
 is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
 Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
