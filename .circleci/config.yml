@@ -128,6 +128,9 @@ jobs:
 
           '
     - run:
+        name: Test delivery safety without credentials or network writes
+        command: python3 -m unittest discover -s scripts/tests -v
+    - run:
         name: Verify bounded PostgreSQL readiness and authenticated SQL connection
         shell: /bin/bash -eo pipefail
         command: "set -eo pipefail\nmkdir -p /tmp/ci-artifacts\ntimeout 90s bash -eo pipefail -c '\n  until pg_isready -q;\
@@ -273,7 +276,13 @@ jobs:
     - checkout
     - run:
         name: Prepare Java 17 and WiX
-        command: 'choco install temurin17 wixtoolset --no-progress -y
+        command: '$ErrorActionPreference = "Stop"
+
+          choco install temurin17 --no-progress -y
+
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install Java 17" }
+
+          choco install wixtoolset --version=3.14.1 --no-progress -y
 
           if ($LASTEXITCODE -ne 0) { throw "Cannot install Java and WiX" }
 
@@ -284,7 +293,7 @@ jobs:
 
           $env:JAVA_HOME = $jdk.FullName
 
-          $wix = Get-ChildItem ''C:\Program Files (x86)'' -Directory -Filter ''WiX Toolset*'' | Select-Object -First 1
+          $wix = Get-ChildItem ''C:\Program Files (x86)'' -Directory -Filter ''WiX Toolset v3.14*'' | Select-Object -First 1
 
           if (-not $wix) { throw "WiX Toolset installation missing" }
 
@@ -299,6 +308,12 @@ jobs:
           New-Item -ItemType Directory release\windows -Force
 
           Copy-Item scheduler-app\target\dist\windows\*.msi release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\*.sha256 release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\INSTALLATION.md release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\demo-6.json release\windows\
 
           '
     - store_artifacts:
@@ -368,6 +383,8 @@ workflows:
         - testcontainers-integration
         filters: *id002
     - publish-release:
+        context: hospital-scheduler-releases
+        serial-group: << pipeline.project.slug >>/hospital-scheduler-releases
         requires:
         - package-linux
         - package-windows
@@ -413,6 +430,8 @@ workflows:
         - testcontainers-integration
         filters: *id003
     - publish-release:
+        context: hospital-scheduler-releases
+        serial-group: << pipeline.project.slug >>/hospital-scheduler-releases
         requires:
         - package-linux
         - package-windows
