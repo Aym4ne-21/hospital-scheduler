@@ -4,6 +4,9 @@ import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer
 
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.optimization.*;
+import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
+import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
+import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.service.*;
@@ -691,24 +694,30 @@ public final class DashboardController {
             return;
         }
 
+        GreedyScheduleConstructor greedyConstructor = new GreedyScheduleConstructor(week.startsOn());
         ScheduleSnapshot.Algorithm algMeta = algorithmSettingsController.buildAlgorithmMetadata();
         Optimizer optimizer;
         if ("greedy.v1".equals(algMeta.code())) {
-            optimizer = new GreedyDemoOptimizer("Glouton");
+            optimizer = new GreedyOptimizer(greedyConstructor);
         } else if ("bb.v1".equals(algMeta.code())) {
             optimizer = new BranchAndBoundOptimizer(week.startsOn());
+        } else if ("sa.v1".equals(algMeta.code())) {
+            optimizer = new SimulatedAnnealingOptimizer(
+                    algorithmSettingsController.buildCoolingSchedule(),
+                    algorithmSettingsController.isSaAutoCalibrateEnabled(),
+                    algorithmSettingsController.isSaReheatingEnabled());
         } else {
             showAlert(Alert.AlertType.INFORMATION, "Moteur en attente",
                     "Le moteur \"" + algMeta.name() + "\" n'est pas encore intégré dans le projet.\n"
                     + "Il sera raccordé dès réception du module correspondant.\n\n"
-                    + "Vous pouvez déjà exécuter Glouton ou Branch and Bound.");
+                    + "Vous pouvez déjà exécuter Glouton, Branch and Bound ou Recuit Simulé.");
             return;
         }
 
         try {
             OptimizationParameters params = algorithmSettingsController.buildOptimizationParameters();
             FitnessEvaluator evaluator = algorithmSettingsController.buildFitnessEvaluator();
-            Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+            Schedule initial = greedyConstructor.construct(problem, evaluator);
             StoppingPolicy policy = algorithmSettingsController.buildStoppingPolicy();
             RunControl control = new RunControl();
 

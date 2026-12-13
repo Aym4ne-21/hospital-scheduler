@@ -4,6 +4,9 @@ import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
 import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.OptimizationParameters;
 import com.hospitalscheduler.optimization.StoppingPolicy;
+import com.hospitalscheduler.optimization.simulatedAnnealing.CoolingSchedule;
+import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
+import com.hospitalscheduler.optimization.simulatedAnnealing.LinearCooling;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
@@ -42,6 +45,7 @@ public final class AlgorithmSettingsController {
     private final TextField saT0Field = new TextField("100.0");
     private final TextField saAlphaField = new TextField("0.95");
     private final ComboBox<String> saCoolingCombo = new ComboBox<>();
+    private final CheckBox saAutoCalibrateCheck = new CheckBox("Calibration automatique de T0");
     private final CheckBox saReheatingCheck = new CheckBox("Activer réchauffage en cas de stagnation");
 
     // Hill Climbing
@@ -105,8 +109,8 @@ public final class AlgorithmSettingsController {
         methodCombo.getItems().addAll(
                 "1. Glouton (Disponible)",
                 "2. Branch and Bound — Exact <= 15 (Disponible)",
-                "3. Hill Climbing (En attente du module)",
-                "4. Recuit Simulé (En attente du module)",
+                "3. Recuit Simulé (Disponible)",
+                "4. Hill Climbing (En attente du module)",
                 "5. Recherche Tabou (En attente du module)",
                 "6. Algorithme Génétique (En attente du module)",
                 "7. Algorithme Mémétique (En attente du module)"
@@ -234,6 +238,7 @@ public final class AlgorithmSettingsController {
         saT0Field.textProperty().addListener((o, a, b) -> updateJsonPreview());
         saAlphaField.textProperty().addListener((o, a, b) -> updateJsonPreview());
         saCoolingCombo.setOnAction(e -> updateJsonPreview());
+        saAutoCalibrateCheck.setOnAction(e -> updateJsonPreview());
         saReheatingCheck.setOnAction(e -> updateJsonPreview());
 
         GridPane saGrid = new GridPane();
@@ -245,7 +250,7 @@ public final class AlgorithmSettingsController {
         saGrid.add(saAlphaField, 1, 1);
         saGrid.add(new Label("Schéma refroidissement :"), 0, 2);
         saGrid.add(saCoolingCombo, 1, 2);
-        saParamsBox.getChildren().addAll(saTitle, saGrid, saReheatingCheck);
+        saParamsBox.getChildren().addAll(saTitle, saGrid, saAutoCalibrateCheck, saReheatingCheck);
 
         hcParamsBox.setStyle("-fx-background-color: #EFF6FF; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #BFDBFE; -fx-border-radius: 8px;");
         Label hcTitle = new Label("Paramètres du Hill Climbing :");
@@ -335,6 +340,28 @@ public final class AlgorithmSettingsController {
                 idleGapsWeightSlider.getValue(),
                 balanceWeightSlider.getValue()
         );
+    }
+
+    // [NOTE] Construit la stratégie de refroidissement (GeometricCooling ou LinearCooling) pour le Recuit Simulé.
+    public CoolingSchedule buildCoolingSchedule() {
+        double t0 = parseDoubleOrDefault(saT0Field.getText(), 100.0);
+        if (t0 <= 0.0) t0 = 100.0;
+        double minT = Math.min(0.01, t0 * 0.01);
+        if ("LINEAR".equals(saCoolingCombo.getValue())) {
+            int maxIter = maxIterationsSpinner.getValue() != null ? maxIterationsSpinner.getValue() : 1000;
+            return LinearCooling.overSteps(t0, minT, Math.max(1, maxIter));
+        }
+        double alpha = parseDoubleOrDefault(saAlphaField.getText(), 0.95);
+        if (alpha <= 0.0 || alpha >= 1.0) alpha = 0.95;
+        return new GeometricCooling(t0, alpha, minT);
+    }
+
+    public boolean isSaAutoCalibrateEnabled() {
+        return saAutoCalibrateCheck.isSelected();
+    }
+
+    public boolean isSaReheatingEnabled() {
+        return saReheatingCheck.isSelected();
     }
 
     // [NOTE] Génère la chaîne JSON de configuration sauvegardée avec le planning candidat.
