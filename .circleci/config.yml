@@ -216,7 +216,11 @@ jobs:
         scope: linux-benchmark
     - run:
         name: Prepare benchmark runtime and plotting
-        command: 'sh ./mvnw --batch-mode --no-transfer-progress -DskipTests -Pjpackage-input package
+        command: 'sudo apt-get update
+
+          sudo apt-get install -y --no-install-recommends python3-venv
+
+          sh ./mvnw --batch-mode --no-transfer-progress -DskipTests -Pjpackage-input package
 
           python3 -m venv /tmp/plots
 
