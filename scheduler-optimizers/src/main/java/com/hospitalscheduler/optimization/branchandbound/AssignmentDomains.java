@@ -71,7 +71,7 @@ public final class AssignmentDomains {
         for (LocalDateTime start : starts) {
             TimeSlot slot = new TimeSlot(start, start.plusMinutes(duration));
             for (Doctor doctor : doctors) {
-                if (!request.getSpecialty().equals(doctor.getSpecialty()) || !doctor.isAvailable(slot)) {
+                if (!doctor.hasSpecialty(request.getSpecialty()) || !doctor.isAvailable(slot)) {
                     continue;
                 }
                 for (Room room : rooms) {

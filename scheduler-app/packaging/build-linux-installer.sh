@@ -21,7 +21,7 @@ INPUT_DIR="${APP_DIR}/target/jpackage-input"
 MAIN_JAR="scheduler-app-1.0-SNAPSHOT.jar"
 cp "${APP_DIR}/target/${MAIN_JAR}" "${INPUT_DIR}/${MAIN_JAR}"
 
-DEST_DIR="${APP_DIR}/target/dist/linux"
+DEST_DIR="${APP_DIR}/target/dist/linux/${TYPE}"
 rm -rf "${DEST_DIR}"
 mkdir -p "${DEST_DIR}"
 
@@ -35,6 +35,7 @@ JPACKAGE_ARGS=(
   --main-jar "${MAIN_JAR}"
   --main-class "com.hospitalscheduler.Main"
   --dest "${DEST_DIR}"
+  --java-options "-Xmx1024m"
 )
 
 if [[ "${TYPE}" == "deb" || "${TYPE}" == "rpm" ]]; then

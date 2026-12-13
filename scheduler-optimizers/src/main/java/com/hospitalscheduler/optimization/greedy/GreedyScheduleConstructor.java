@@ -151,7 +151,7 @@ public final class GreedyScheduleConstructor {
                         return null;
                     }
                     TimeSlot interval = slot(request, start);
-                    if (!Objects.equals(doctor.getSpecialty(), request.getSpecialty())
+                    if (!doctor.hasSpecialty(request.getSpecialty())
                             || !doctor.isAvailable(interval)
                             || !room.getEquipment().containsAll(request.getRequiredEquipment())
                             || request.getAvailableSlots().stream().noneMatch(window -> window.contains(interval))) {
@@ -188,7 +188,7 @@ public final class GreedyScheduleConstructor {
     private Appointment preferredFallback(OptimizationProblem problem, AppointmentRequest request) {
         List<Doctor> doctors = orderedDoctors(problem);
         List<Room> rooms = orderedRooms(problem);
-        Doctor doctor = doctors.stream().filter(value -> Objects.equals(value.getSpecialty(), request.getSpecialty()))
+        Doctor doctor = doctors.stream().filter(value -> value.hasSpecialty(request.getSpecialty()))
                 .findFirst().orElse(doctors.get(0));
         Room room = rooms.stream().filter(value -> value.getEquipment().containsAll(request.getRequiredEquipment()))
                 .findFirst().orElse(rooms.get(0));

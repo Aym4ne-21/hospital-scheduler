@@ -1,0 +1,3 @@
+20 seeds 1001..1020; sizes 6,30,75,150; exact <=15 only; 100 ms active budget / run; max 10000 iterations.
+Shared greedy initial schedule. Default fitness weights (1,1,1). Sequential execution.
+Code: local working tree; Java 17.0.21.1

@@ -65,6 +65,24 @@ public final class DefaultOptimizationService implements OptimizationService {
         return prepared;
     }
 
+    /** Prepare an editor snapshot without replacing the current locked assignments. */
+    public PreparedSchedule prepareCurrent(HospitalWeek week, Schedule current, Set<Long> locks) {
+        SchedulingInputs.week(week);
+        OptimizationProblem problem = mapper.apply(week);
+        SchedulingInputs.mappedIds(week, problem);
+        boolean hasCurrent = !current.getAppointments().isEmpty();
+        Schedule seed = hasCurrent ? new ReschedulingService(week.startsOn()).prepareInitialSchedule(problem, current, locks)
+                : new GreedyScheduleConstructor(week.startsOn()).createSeed(problem, List.of());
+        SchedulingInputs.locks(problem, seed, locks);
+        PreparedSchedule prepared = new PreparedSchedule(week, problem, seed, locks);
+        origins.put(prepared, hasCurrent ? "saved-schedule.v1" : "structural-seed.v1");
+        return prepared;
+    }
+
+    public String initialization(PreparedSchedule prepared) {
+        return Objects.requireNonNull(origins.get(prepared), "Prepare the run with this service first");
+    }
+
     /** Builds the evaluator and typed settings from the same validated configuration. */
     public RunSettings settings(PreparedSchedule prepared, String scheduleCode, OptimizationConfiguration config) {
         requireOrigin(prepared, config);

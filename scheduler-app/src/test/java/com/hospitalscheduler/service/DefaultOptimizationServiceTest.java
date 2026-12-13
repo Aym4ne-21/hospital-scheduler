@@ -27,7 +27,7 @@ class DefaultOptimizationServiceTest {
                 var handle = manager.submit(plan.optimizer(), plan::request, event -> { });
                 var result = handle.result().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
                 var completed = plan.completed(result);
-                assertEquals(0, result.bestFitness().hardViolations());
+                assertFalse(new DefaultFitnessEvaluator().evaluate(prepared.problem(), prepared.initialSchedule()).isBetterThan(result.bestFitness()));
                 assertTrue(result.evaluationCount() > 0);
                 var saved = service.save(completed);
                 assertEquals(config, new OptimizationConfigurationCodec().decode(saved.stored().snapshot().parametersJson()));

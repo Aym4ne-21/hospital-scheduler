@@ -57,6 +57,7 @@ public final class DataManagementController {
     private final ComboBox<String> dayCombo = new ComboBox<>();
     private final ComboBox<String> startTimeCombo = new ComboBox<>();
     private final ComboBox<String> endTimeCombo = new ComboBox<>();
+    private final TextArea preferredWindowsField = new TextArea();
     private final Button saveFormBtn = new Button("+ Ajouter Demande");
     private final Button cancelEditBtn = new Button("Annuler Édition");
     private final Label formErrorLabel = new Label();
@@ -102,7 +103,10 @@ public final class DataManagementController {
         this.dataService = dataService;
         buildUI();
         refreshDynamicCombos();
-        dataService.addStateListener(this::refreshDynamicCombos);
+        dataService.addStateListener(() -> {
+            if (javafx.application.Platform.isFxApplicationThread()) refreshDynamicCombos();
+            else javafx.application.Platform.runLater(this::refreshDynamicCombos);
+        });
     }
 
     public VBox getRoot() {
@@ -183,13 +187,6 @@ public final class DataManagementController {
         generateBtn.getStyleClass().add("btn-primary");
         generateBtn.setOnAction(e -> handleGenerate());
 
-        Button resetDemoBtn = new Button("Démo (6)");
-        resetDemoBtn.getStyleClass().add("btn-soft");
-        resetDemoBtn.setOnAction(e -> {
-            exitEditMode();
-            dataService.loadDemoDataset(dataService.getCurrentWeek().startsOn());
-        });
-
         Button exportJsonBtn = new Button("Exporter JSON");
         exportJsonBtn.getStyleClass().add("btn-teal");
         exportJsonBtn.setOnAction(e -> handleExportJson());
@@ -204,7 +201,7 @@ public final class DataManagementController {
                 new Label("Taille :"), genSizeSpinner,
                 new Label("Graine :"), genSeedField,
                 new Label("Profil :"), genProfileCombo,
-                generateBtn, resetDemoBtn, exportJsonBtn, importJsonBtn
+                generateBtn, exportJsonBtn, importJsonBtn
         );
 
         generatorTraceLabel.setWrapText(true);
@@ -244,6 +241,8 @@ public final class DataManagementController {
         startTimeCombo.setValue("08:00");
         endTimeCombo.setValue("18:00");
 
+        preferredWindowsField.setPrefRowCount(2);
+        preferredWindowsField.setPromptText("MONDAY 09:00 11:00 1\nTUESDAY 14:00 16:00 1");
         // Conteneur vertical : chaque champ l'un au-dessus de l'autre avec son libellé au-dessus de la case
         VBox fieldsStack = new VBox(12);
         fieldsStack.setMaxWidth(560);
@@ -256,7 +255,8 @@ public final class DataManagementController {
                 createLabeledField("Équipement requis", equipmentCombo),
                 createLabeledField("Jour de disponibilité *", dayCombo),
                 createLabeledField("Heure de début (De) *", startTimeCombo),
-                createLabeledField("Heure de fin (À) *", endTimeCombo)
+                createLabeledField("Heure de fin (À) *", endTimeCombo),
+                createLabeledField("Préférences facultatives : JOUR début fin poids (une par ligne)", preferredWindowsField)
         );
 
         saveFormBtn.getStyleClass().add("btn-success");
@@ -679,9 +679,7 @@ public final class DataManagementController {
         // Informations du jeu de données actif
         HospitalWeekJsonCodec.DatasetMetadata meta = dataService.getLastDatasetMetadata();
         String friendlySource = meta.source();
-        if ("DemoInstanceFactory".equals(friendlySource)) {
-            friendlySource = "Démonstration";
-        } else if ("InstanceGenerator".equals(friendlySource)) {
+        if ("InstanceGenerator".equals(friendlySource)) {
             friendlySource = "Générateur";
         }
         String seedStr = meta.seed() == null ? "—" : String.valueOf(meta.seed());
@@ -798,6 +796,9 @@ public final class DataManagementController {
             if (endTimeCombo.getItems().contains(eStr)) endTimeCombo.setValue(eStr);
         }
 
+        preferredWindowsField.setText(pat == null ? "" : pat.preferences().stream()
+                .map(p -> p.weekday() + " " + p.startsAt() + " " + p.endsAt() + " " + p.weight())
+                .collect(java.util.stream.Collectors.joining("\n")));
         formTitleLabel.setText("Modification de la demande " + sel.code() + " (patient " + sel.patientCode() + ") :");
         saveFormBtn.setText("Enregistrer Modification");
         saveFormBtn.getStyleClass().removeAll("btn-success", "btn-primary");
@@ -809,6 +810,7 @@ public final class DataManagementController {
 
     private void exitEditMode() {
         editingRequestCode = null;
+        preferredWindowsField.clear();
         patientNameField.clear();
         patientEmailField.clear();
         formTitleLabel.setText("Ajouter une Demande de Consultation :");
@@ -843,23 +845,36 @@ public final class DataManagementController {
         String eq = "(Aucun)".equals(equipmentCombo.getValue()) ? null : equipmentCombo.getValue();
 
         try {
+            List<Preference> preferences = parsePreferences(preferredWindowsField.getText());
             if (editingRequestCode == null) {
                 dataService.addRequestWithPatient(
                         name, patientEmailField.getText().trim(), spec, null,
-                        dur, urgencyCombo.getValue(), win, eq);
+                        dur, urgencyCombo.getValue(), win, eq, preferences);
                 exitEditMode();
                 setFormMessage("Demande ajoutée avec succès.", false);
             } else {
                 String code = editingRequestCode;
                 dataService.updateRequestAndPatient(
                         code, name, patientEmailField.getText().trim(), spec,
-                        dur, urgencyCombo.getValue(), win, eq);
+                        dur, urgencyCombo.getValue(), win, eq, preferences);
                 exitEditMode();
                 setFormMessage("Demande " + code + " modifiée avec succès.", false);
             }
         } catch (RuntimeException ex) {
             setFormMessage("Erreur de validation : " + ex.getMessage(), true);
         }
+    }
+
+    public static List<Preference> parsePreferences(String text) {
+        if (text == null || text.isBlank()) return List.of();
+        List<Preference> preferences = new ArrayList<>();
+        for (String line : text.strip().split("\\R")) {
+            String[] fields = line.trim().split("\\s+");
+            if (fields.length != 4) throw new IllegalArgumentException("Préférence : JOUR HH:mm HH:mm poids.");
+            preferences.add(new Preference(java.time.DayOfWeek.valueOf(fields[0].toUpperCase(java.util.Locale.ROOT)),
+                    LocalTime.parse(fields[1]), LocalTime.parse(fields[2]), Integer.parseInt(fields[3])));
+        }
+        return List.copyOf(preferences);
     }
 
     // [NOTE] Lance InstanceGenerator avec la taille, la graine et le profil saisis dans l'interface.

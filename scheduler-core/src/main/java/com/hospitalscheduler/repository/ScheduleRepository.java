@@ -19,6 +19,11 @@ public interface ScheduleRepository {
     /** Saves a new candidate version; the code must be unique. */
     ScheduleSnapshot.Stored saveCandidate(ScheduleSnapshot candidate);
 
+    /** Atomically replaces this week's reservations; zero means no previously confirmed version. */
+    default ScheduleSnapshot.Stored confirmCandidate(String code, long expectedConfirmedVersionId) {
+        throw new UnsupportedOperationException("Confirmation is not supported by this repository");
+    }
+
     Optional<ScheduleSnapshot.Stored> load(String scheduleCode);
 
     List<ScheduleSnapshot.Stored> loadWeek(String hospitalCode, LocalDate startsOn);

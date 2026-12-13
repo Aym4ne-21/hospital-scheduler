@@ -165,6 +165,37 @@ class ConfirmationConstraintsIT extends PostgresIntegrationTest {
         }
     }
 
+    @Test
+    void repositoryConfirmsReplacesAndRejectsAStaleVersion() throws Exception {
+        candidate(1, 1, 1, 1, "09:00", "09:30");
+        candidate(2, 1, 1, 1, "09:30", "10:00");
+        try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE hospital.schedule SET hard_violations=0,soft_cost=0");
+        }
+        var repository = new ScheduleRepositoryJdbc(dataSource);
+        assertEquals(com.hospitalscheduler.repository.ScheduleSnapshot.Status.CONFIRMED, repository.confirmCandidate("schedule1", 0).status());
+        assertThrows(java.util.ConcurrentModificationException.class, () -> repository.confirmCandidate("schedule2", 0));
+        assertEquals(com.hospitalscheduler.repository.ScheduleSnapshot.Status.CONFIRMED, repository.confirmCandidate("schedule2", 1).status());
+        assertEquals(com.hospitalscheduler.repository.ScheduleSnapshot.Status.ARCHIVED, repository.load("schedule1").orElseThrow().status());
+        try (var c = dataSource.getConnection()) { assertEquals(1, count(c, "hospital.confirmed_appointment")); }
+    }
+
+    @Test
+    void failedRepositoryReplacementKeepsOldConfirmationAndReservations() throws Exception {
+        candidate(1, 1, 1, 1, "09:00", "09:30");
+        candidate(2, 2, 1, 1, "09:30", "10:00");
+        candidate(2, 3, 1, 2, "09:45", "10:15");
+        try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE hospital.schedule SET hard_violations=0,soft_cost=0");
+        }
+        var repository = new ScheduleRepositoryJdbc(dataSource);
+        repository.confirmCandidate("schedule1", 0);
+        assertThrows(com.hospitalscheduler.repository.ScheduleRepositoryException.class, () -> repository.confirmCandidate("schedule2", 1));
+        assertEquals(com.hospitalscheduler.repository.ScheduleSnapshot.Status.CONFIRMED, repository.load("schedule1").orElseThrow().status());
+        assertEquals(com.hospitalscheduler.repository.ScheduleSnapshot.Status.CANDIDATE, repository.load("schedule2").orElseThrow().status());
+        try (var c = dataSource.getConnection()) { assertEquals(1, count(c, "hospital.confirmed_appointment")); }
+    }
+
     private long candidate(long schedule, long request, long doctor, long room, String start, String end) throws SQLException {
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 INSERT INTO hospital.candidate_assignment(schedule_id,request_id,doctor_id,room_id,starts_at,ends_at)

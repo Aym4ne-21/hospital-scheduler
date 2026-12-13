@@ -50,12 +50,57 @@ out/
 # Windows
 Thumbs.db
 
-# Secrets et configurations locales
+# Secrets et configurations locales (conserver les modèles sans secrets)
 .env
 .env.*
 !.env.example
+!.env.*.example
 application-local.properties
 application-secrets.properties
-NewPlan.md
 
-/README.md
+# Profils PostgreSQL / Supabase privés
+databases.properties
+databases.local.properties
+database-profiles-*.tmp
+.pgpass
+pgpass.conf
+
+# Données et sauvegardes PostgreSQL locales
+/.local/
+/.config/hospital-scheduler/
+pgdata/
+postgres-data/
+*.dump
+*.backup
+
+# Livrables générés hors des répertoires Maven target/
+/release/
+*.deb
+*.rpm
+*.msi
+*.exe
+
+# Outils Python locaux
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Fichiers temporaires des éditeurs
+*.swp
+*.swo
+*~
+
+# Plans et références de travail personnels
+/*[Pp][Ll][Aa][Nn]*.md
+/DESIGN.md
+/design.md
+/plans/
+/docs/plans/
+
+# Notes de vérification locales et captures de présentation
+/docs/verification.md
+/docs/images/dashboard.png

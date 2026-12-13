@@ -97,6 +97,7 @@
                             <archive>
                                 <manifest>
                                     <mainClass>com.hospitalscheduler.Main</mainClass>
+                                    <addClasspath>true</addClasspath>
                                 </manifest>
                             </archive>
                         </configuration>

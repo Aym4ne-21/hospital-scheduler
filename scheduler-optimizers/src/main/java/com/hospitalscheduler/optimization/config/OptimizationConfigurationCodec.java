@@ -26,7 +26,7 @@ public final class OptimizationConfigurationCodec {
         if (integer(root.get("schemaVersion")) != 1) throw new IllegalArgumentException("Unsupported configuration schema");
         Map<String, Object> weights = object(root.get("weights"));
         exactFields(weights, Set.of("waiting", "idle", "load"));
-        if (root.containsKey("objective")) {
+        if (root.containsKey("objective") && "stability-integer.v1".equals(object(root.get("objective")).get("type"))) {
             // Reject fractional JSON values before double rounding could disguise them as integers.
             for (String key : List.of("waiting", "idle")) {
                 long value = integer(weights.get(key));
@@ -62,7 +62,7 @@ public final class OptimizationConfigurationCodec {
     }
     /** Canonical engine object for the selected registered configuration family. */
     public String engineConfig(String algorithmId, String json) {
-        if (algorithmId.equals("ga.v1")) return geneticJson(geneticConfig(json));
+        if ((algorithmId.equals("ga.v1") || algorithmId.equals("memetic.v1"))) return geneticJson(geneticConfig(json));
         if (algorithmId.equals("sa.v1")) return annealingJson(annealingConfig(json));
         if (algorithmId.equals("hc.v1")) {
             HillClimbingSettings c = hillClimbingConfig(json);
@@ -196,12 +196,18 @@ public final class OptimizationConfigurationCodec {
         return new ConfiguredEvaluator(config.weights());
     }
     public FitnessEvaluator evaluator(OptimizationConfiguration config, OptimizationProblem problem) {
-        return config.stability().<FitnessEvaluator>map(objective -> new IntegerStabilityEvaluator(problem, config.weights(), objective))
+        return config.stability().<FitnessEvaluator>map(objective -> objective.type().equals("stability-normalized.v1")
+                        ? new com.hospitalscheduler.optimization.common.NormalizedStabilityEvaluator(problem, config.weights(), objective)
+                        : new IntegerStabilityEvaluator(problem, config.weights(), objective))
                 .orElseGet(() -> evaluator(config));
     }
     public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator, OptimizationProblem problem) {
-        if (config.stability().isPresent()) return evaluator instanceof IntegerStabilityEvaluator stable
-                && stable.matches(problem, config.weights(), config.stability().get());
+        if (config.stability().isPresent()) {
+            if (evaluator instanceof com.hospitalscheduler.optimization.common.NormalizedStabilityEvaluator stable)
+                return stable.matches(problem, config.weights(), config.stability().get());
+            return evaluator instanceof IntegerStabilityEvaluator stable
+                    && stable.matches(problem, config.weights(), config.stability().get());
+        }
         return matchesEvaluator(config, evaluator);
     }
     public boolean matchesEvaluator(OptimizationConfiguration config, FitnessEvaluator evaluator) {
@@ -209,7 +215,7 @@ public final class OptimizationConfigurationCodec {
     }
     private static StabilityObjective stability(Map<String, Object> map) {
         exactFields(map, Set.of("type", "sourceVersionId", "sourceCode", "monday", "softBound", "reference"));
-        if (!string(map.get("type")).equals("stability-integer.v1")) throw new IllegalArgumentException("Unsupported objective version");
+        if (!Set.of("stability-integer.v1", "stability-normalized.v1").contains(string(map.get("type")))) throw new IllegalArgumentException("Unsupported objective version");
         List<StabilityObjective.Reference> reference = new ArrayList<>();
         object(map.get("reference")).forEach((id, value) -> {
             Map<String, Object> assignment = object(value); exactFields(assignment, Set.of("doctorId", "roomId", "start"));
@@ -221,14 +227,14 @@ public final class OptimizationConfigurationCodec {
         });
         try {
             return new StabilityObjective(integer(map.get("sourceVersionId")), string(map.get("sourceCode")),
-                    LocalDate.parse(string(map.get("monday"))), integer(map.get("softBound")), reference);
+                    LocalDate.parse(string(map.get("monday"))), integer(map.get("softBound")), reference, string(map.get("type")));
         } catch (java.time.DateTimeException invalid) { throw new IllegalArgumentException("Invalid objective week", invalid); }
     }
     private static String stabilityJson(StabilityObjective value) {
         StringJoiner references = new StringJoiner(",", "{", "}");
         for (var r : value.reference()) references.add(quote(Long.toString(r.requestId())) + ":{\"doctorId\":" + r.doctorId()
                 + ",\"roomId\":" + r.roomId() + ",\"start\":" + quote(r.start().toString()) + "}");
-        return "{\"type\":\"stability-integer.v1\",\"sourceVersionId\":" + value.sourceVersionId() + ",\"sourceCode\":" + quote(value.sourceCode())
+        return "{\"type\":" + quote(value.type()) + ",\"sourceVersionId\":" + value.sourceVersionId() + ",\"sourceCode\":" + quote(value.sourceCode())
                 + ",\"monday\":" + quote(value.monday().toString()) + ",\"softBound\":" + value.softBound() + ",\"reference\":" + references + "}";
     }
     private static String quote(String text) {

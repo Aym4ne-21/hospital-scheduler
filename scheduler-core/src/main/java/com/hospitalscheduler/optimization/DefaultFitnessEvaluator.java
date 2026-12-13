@@ -72,7 +72,9 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
         }
 
         int doctorCount = Math.max(1, problem.getDoctors().size());
-        double maxWaitCost = maxUrgencySum * DEFAULT_WEEK_HORIZON_SLOTS;
+        double maxPreferenceWeight = problem.getRequests().stream().mapToDouble(r -> r.getPreferredWindows().stream()
+                .mapToDouble(AppointmentRequest.Preference::weight).max().orElse(0)).sum();
+        double maxWaitCost = (maxUrgencySum + 2 * maxPreferenceWeight) * DEFAULT_WEEK_HORIZON_SLOTS;
         double maxIdleCost = doctorCount * DEFAULT_WEEK_HORIZON_SLOTS;
         double maxLoadCost = doctorCount * DEFAULT_WEEK_HORIZON_SLOTS;
 
@@ -193,7 +195,7 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
         Room room = appointment.getRoom();
         TimeSlot slot = appointment.getTimeSlot();
 
-        if (!Objects.equals(doctor.getSpecialty(), request.getSpecialty())) {
+        if (!doctor.hasSpecialty(request.getSpecialty())) {
             collector.record(DOCTOR_SPECIALTY, requestId);
         }
 
@@ -288,6 +290,15 @@ public class DefaultFitnessEvaluator implements FitnessEvaluator {
                 double delaySlots = delayMinutes / MINUTES_PER_SLOT;
                 int urgencyFactor = Math.max(0, request.getUrgency());
                 totalWaitCost += urgencyFactor * delaySlots;
+            }
+            if (!request.getPreferredWindows().isEmpty()) {
+                double preferenceCost = Double.POSITIVE_INFINITY;
+                for (var preferred : request.getPreferredWindows()) {
+                    long before = Math.max(0, ChronoUnit.MINUTES.between(appointment.getTimeSlot().getStart(), preferred.start()));
+                    long after = Math.max(0, ChronoUnit.MINUTES.between(preferred.end(), appointment.getTimeSlot().getEnd()));
+                    preferenceCost = Math.min(preferenceCost, (before + after) / MINUTES_PER_SLOT * preferred.weight());
+                }
+                totalWaitCost += preferenceCost;
             }
         }
 

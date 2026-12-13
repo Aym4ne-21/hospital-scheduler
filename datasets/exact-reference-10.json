@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "metadata": {
+    "source": "ValidationCli",
+    "requestCount": 10,
+    "seed": 42,
+    "profile": "EXACT_REFERENCE"
+  },
+  "hospital": {"id": 1, "code": "reference.hospital", "name": "Exact reference", "timeZone": "UTC"},
+  "startsOn": "2026-11-30",
+  "departments": [
+    {"id": 1, "code": "reference.department", "name": "Reference"}
+  ],
+  "specialties": [
+    {"id": 1, "code": "CARDIOLOGY", "departmentCode": "reference.department", "name": "Cardiology"}
+  ],
+  "roomTypes": [
+    {"id": 1, "code": "CONSULT", "name": "Consultation"}
+  ],
+  "equipment": [
+  ],
+  "doctors": [
+    {"id": 1, "code": "reference.doctor", "departmentCode": "reference.department", "displayName": "Reference doctor", "email": null, "specialtyCodes": ["CARDIOLOGY"], "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "absences": [], "breaks": []}
+  ],
+  "rooms": [
+    {"id": 1, "code": "reference.room", "departmentCode": "reference.department", "roomTypeCode": "CONSULT", "name": "Reference room", "equipment": []}
+  ],
+  "patients": [
+    {"id": 1, "code": "reference.patient.0", "displayName": "Patient 1", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 2, "code": "reference.patient.1", "displayName": "Patient 2", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 3, "code": "reference.patient.2", "displayName": "Patient 3", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 4, "code": "reference.patient.3", "displayName": "Patient 4", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 5, "code": "reference.patient.4", "displayName": "Patient 5", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 6, "code": "reference.patient.5", "displayName": "Patient 6", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 7, "code": "reference.patient.6", "displayName": "Patient 7", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 8, "code": "reference.patient.7", "displayName": "Patient 8", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 9, "code": "reference.patient.8", "displayName": "Patient 9", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []},
+    {"id": 10, "code": "reference.patient.9", "displayName": "Patient 10", "email": null, "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "preferences": []}
+  ],
+  "requests": [
+    {"id": 1, "code": "reference.request.0", "patientCode": "reference.patient.0", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "URGENT", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 2, "code": "reference.request.1", "patientCode": "reference.patient.1", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "URGENT", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 3, "code": "reference.request.2", "patientCode": "reference.patient.2", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "URGENT", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 4, "code": "reference.request.3", "patientCode": "reference.patient.3", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "PRIORITY", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 5, "code": "reference.request.4", "patientCode": "reference.patient.4", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "PRIORITY", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 6, "code": "reference.request.5", "patientCode": "reference.patient.5", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "PRIORITY", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 7, "code": "reference.request.6", "patientCode": "reference.patient.6", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "ROUTINE", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 8, "code": "reference.request.7", "patientCode": "reference.patient.7", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "ROUTINE", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 9, "code": "reference.request.8", "patientCode": "reference.patient.8", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "ROUTINE", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []},
+    {"id": 10, "code": "reference.request.9", "patientCode": "reference.patient.9", "specialtyCode": "CARDIOLOGY", "requiredRoomTypeCode": null, "durationMinutes": 15, "urgency": "ROUTINE", "requestedAt": "2026-11-29T09:00:00Z", "status": "OPEN", "availability": [{"startsAt": "2026-11-30T09:00:00Z", "endsAt": "2026-11-30T11:30:00Z"}], "equipment": []}
+  ]
+}

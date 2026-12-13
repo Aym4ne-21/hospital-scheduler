@@ -1,82 +1,64 @@
 package com.hospitalscheduler.service;
 
 import org.postgresql.ds.PGSimpleDataSource;
-
 import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.sql.*;
+import java.util.*;
 
-/**
- * Configuration de connexion PostgreSQL conforme à scheduler-persistence/docs/database-setup.md.
- * Lit les variables d'environnement JDBC_DATABASE_URL, PGUSER et PGPASSWORD si présentes,
- * sans jamais coder en dur de mot de passe secret.
- */
+/** PostgreSQL JDBC configuration for local instances and TLS-protected Supabase endpoints. */
 public final class DatabaseConfig {
-
-    public static final String DEFAULT_URL =
-            "jdbc:postgresql://127.0.0.1:55432/project15_dev?currentSchema=hospital,public";
-    public static final String DEFAULT_USER = "project15";
-
-    private final String jdbcUrl;
-    private final String user;
-    private final String password;
-
-    // [NOTE] Construit la configuration JDBC (URL, utilisateur, mot de passe) avec valeurs par défaut si vide.
-    public DatabaseConfig(String jdbcUrl, String user, String password) {
-        this.jdbcUrl = (jdbcUrl == null || jdbcUrl.isBlank()) ? DEFAULT_URL : jdbcUrl.trim();
-        this.user = (user == null || user.isBlank()) ? DEFAULT_USER : user.trim();
-        this.password = (password == null) ? "" : password;
-    }
-
-    // [NOTE] Lit les paramètres PostgreSQL depuis les variables d'environnement du PC (JDBC_DATABASE_URL, PGUSER, PGPASSWORD).
-    public static DatabaseConfig fromEnvironment() {
-        String envUrl = System.getenv("JDBC_DATABASE_URL");
-        String envUser = System.getenv("PGUSER");
-        String envPass = System.getenv("PGPASSWORD");
-        return new DatabaseConfig(envUrl, envUser, envPass);
-    }
-
-    // [NOTE] Retourne l'URL JDBC active.
-    public String getJdbcUrl() {
-        return jdbcUrl;
-    }
-
-    // [NOTE] Retourne le nom d'utilisateur PostgreSQL.
-    public String getUser() {
-        return user;
-    }
-
-    // [NOTE] Retourne le mot de passe PostgreSQL saisi.
-    public String getPassword() {
-        return password;
-    }
-
-    // [NOTE] Fabrique un objet DataSource PostgreSQL prêt à être passé aux DAO d'Ilyass.
-    public DataSource createDataSource() {
-        PGSimpleDataSource ds = new PGSimpleDataSource();
-        ds.setURL(jdbcUrl);
-        ds.setUser(user);
-        if (!password.isEmpty()) {
-            ds.setPassword(password);
-        }
-        ds.setConnectTimeout(5);
-        return ds;
-    }
-
-    /**
-     * Teste l'ouverture d'une connexion JDBC et vérifie la présence du schéma hospital.
-     */
-    // [NOTE] Ouvre une connexion test et vérifie que le schéma SQL 'hospital' existe bien en base.
-    public static void testConnection(DataSource dataSource) throws SQLException {
-        String sql = "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'hospital'";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement st = c.prepareStatement(sql);
-             ResultSet rs = st.executeQuery()) {
-            if (!rs.next()) {
-                throw new SQLException("Connecté à PostgreSQL, mais le schéma 'hospital' est absent. Appliquez les migrations V001-V003.");
+    public static final String DEFAULT_URL="jdbc:postgresql://127.0.0.1:55432/hospital_scheduler";
+    public static final String DEFAULT_USER="scheduler";
+    private final String jdbcUrl,user,password;
+    private final boolean remote;
+    public DatabaseConfig(String url,String user,String password) { this(url,user,password,false); }
+    public DatabaseConfig(String url,String user,String password,boolean remote) {
+        String input=url==null||url.isBlank()?DEFAULT_URL:url.strip();
+        String suppliedUser=user,suppliedPassword=password;
+        if(input.startsWith("postgres://")||input.startsWith("postgresql://")) {
+            URI uri=URI.create(input.replaceFirst("^postgres:","postgresql:"));
+            if(uri.getRawUserInfo()!=null) {
+                String[] auth=uri.getRawUserInfo().split(":",2);
+                suppliedUser=decode(auth[0]);
+                if(auth.length>1)suppliedPassword=decode(auth[1]);
             }
+            input="jdbc:postgresql://"+uri.getHost()+(uri.getPort()<0?"":":"+uri.getPort())+uri.getRawPath()
+                    +(uri.getRawQuery()==null?"":"?"+uri.getRawQuery());
+        }
+        if(!input.startsWith("jdbc:postgresql://"))throw new IllegalArgumentException("Utilisez une URL PostgreSQL ou JDBC PostgreSQL.");
+        URI endpoint=URI.create(input.substring(5));
+        if(endpoint.getHost()==null||endpoint.getRawUserInfo()!=null)throw new IllegalArgumentException("Renseignez l'utilisateur et le mot de passe dans leurs champs séparés.");
+        this.remote=remote||endpoint.getHost().contains("supabase.");
+        if(this.remote) {
+            String mode=Arrays.stream(Optional.ofNullable(endpoint.getRawQuery()).orElse("").split("&"))
+                    .filter(p->p.startsWith("sslmode=")).map(p->p.substring(8)).findFirst().orElse("");
+            if(!mode.isEmpty()&&!Set.of("require","verify-ca","verify-full").contains(mode))
+                throw new IllegalArgumentException("La connexion distante exige SSL (sslmode=require ou verify-full).");
+            if(mode.isEmpty())input=option(input,"sslmode=require");
+            if(endpoint.getPort()==6543&&!input.contains("prepareThreshold="))input=option(input,"prepareThreshold=0");
+        }
+        jdbcUrl=input;this.user=suppliedUser==null||suppliedUser.isBlank()?DEFAULT_USER:suppliedUser.strip();
+        this.password=suppliedPassword==null?"":suppliedPassword;
+    }
+    private static String decode(String s){return URLDecoder.decode(s.replace("+","%2B"),StandardCharsets.UTF_8);}
+    private static String option(String url,String option){return url+(url.contains("?")?"&":"?")+option;}
+    public static DatabaseConfig fromEnvironment(){
+        String url=System.getenv("JDBC_DATABASE_URL");if(url==null||url.isBlank())url=System.getenv("DATABASE_URL");
+        return new DatabaseConfig(url,System.getenv("PGUSER"),System.getenv("PGPASSWORD"));
+    }
+    public String getJdbcUrl(){return jdbcUrl;} public String getUser(){return user;} public String getPassword(){return password;}
+    public boolean isRemote(){return remote;}
+    public String displayName(){return remote?"Supabase / distant":"PostgreSQL local";}
+    public DataSource createDataSource(){
+        var ds=new PGSimpleDataSource();ds.setURL(jdbcUrl);ds.setUser(user);ds.setPassword(password);
+        ds.setConnectTimeout(5);ds.setSocketTimeout(30);ds.setApplicationName("Hospital Scheduler");return ds;
+    }
+    public static void testConnection(DataSource dataSource)throws SQLException{
+        try(var c=dataSource.getConnection();var s=c.prepareStatement("SELECT to_regclass('hospital.hospital'),to_regclass('hospital.confirmed_appointment'),to_regclass('hospital.experiment')");var r=s.executeQuery()){
+            if(!r.next()||r.getString(1)==null||r.getString(2)==null||r.getString(3)==null)
+                throw new SQLException("La base ne contient pas le schéma complet. Appliquez V001 à V003.");
         }
     }
 }

@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 public final class CsvExporter {
@@ -89,11 +88,53 @@ public final class CsvExporter {
         Files.writeString(outputPath, exportSummaries(summaries), StandardCharsets.UTF_8);
     }
 
+    /** RFC-style quoted fields, including commas, escaped quotes and embedded newlines. */
+    public static List<List<String>> parseTable(String text) {
+        java.util.ArrayList<List<String>> rows = new java.util.ArrayList<>();
+        java.util.ArrayList<String> row = new java.util.ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '"') {
+                if (quoted && i + 1 < text.length() && text.charAt(i + 1) == '"') { field.append('"'); i++; }
+                else quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                row.add(field.toString()); field.setLength(0);
+            } else if ((c == '\n' || c == '\r') && !quoted) {
+                if (c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n') i++;
+                row.add(field.toString()); field.setLength(0);
+                if (row.size() > 1 || !row.get(0).isBlank()) rows.add(List.copyOf(row));
+                row.clear();
+            } else field.append(c);
+        }
+        if (quoted) throw new IllegalArgumentException("Unclosed CSV quote");
+        if (!field.isEmpty() || !row.isEmpty()) { row.add(field.toString()); rows.add(List.copyOf(row)); }
+        return List.copyOf(rows);
+    }
+
+    public static List<ExperimentRunner.ExperimentRunRow> readRawRuns(String csv) {
+        List<List<String>> rows = parseTable(csv);
+        if (rows.isEmpty()) return List.of();
+        if (!rows.get(0).get(0).equals("instance")) throw new IllegalArgumentException("Expected experiment runner CSV");
+        java.util.ArrayList<ExperimentRunner.ExperimentRunRow> result = new java.util.ArrayList<>();
+        for (int i = 1; i < rows.size(); i++) {
+            List<String> r = rows.get(i);
+            if (r.size() != 16) throw new IllegalArgumentException("Invalid experiment CSV row " + (i + 1));
+            result.add(new ExperimentRunner.ExperimentRunRow(r.get(0), Integer.parseInt(r.get(1)), r.get(2), r.get(3),
+                    Long.parseLong(r.get(4)), Boolean.parseBoolean(r.get(5)), r.get(6), r.get(7),
+                    Integer.parseInt(r.get(8)), r.get(9).isBlank() ? Double.NaN : Double.parseDouble(r.get(9)),
+                    Boolean.parseBoolean(r.get(10)), Integer.parseInt(r.get(11)), Long.parseLong(r.get(12)),
+                    Double.parseDouble(r.get(13)), Double.parseDouble(r.get(14)), List.of(), r.get(15)));
+        }
+        return List.copyOf(result);
+    }
+
     private static String formatDouble(double value) {
         if (!Double.isFinite(value)) {
             return "";
         }
-        return String.format(Locale.ROOT, "%.6f", value);
+        return Double.toString(value);
     }
 
     private static String escape(String value) {

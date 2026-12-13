@@ -48,6 +48,8 @@ public final class HospitalDataService {
 
     private HospitalRepository hospitalRepository = inMemoryHospitalRepo;
     private ScheduleRepository scheduleRepository = inMemoryScheduleRepo;
+    private final InMemoryExperimentRepository inMemoryExperiments = new InMemoryExperimentRepository(inMemoryScheduleRepo);
+    private com.hospitalscheduler.repository.ExperimentRepository experimentRepository = inMemoryExperiments;
     private final OptimizerRegistry optimizerRegistry = OptimizerRegistry.implemented();
     private DefaultOptimizationService optimizationService = createOptimizationService();
     private DatabaseConfig activeDbConfig = DatabaseConfig.fromEnvironment();
@@ -58,9 +60,12 @@ public final class HospitalDataService {
     private Schedule currentSchedule = new Schedule(List.of());
     private FitnessBreakdown currentFitness;
     private OptimizationResult currentResult;
+    private OptimizationService.CompletedRun completedRun;
+    private boolean optimizing;
+
     private final Set<Long> lockedRequestIds = new HashSet<>();
     private HospitalWeekJsonCodec.DatasetMetadata lastDatasetMetadata =
-            new HospitalWeekJsonCodec.DatasetMetadata("DemoInstanceFactory", 6, null, "DEMO");
+            new HospitalWeekJsonCodec.DatasetMetadata("PostgreSQL", 0, null, "DATABASE");
     private Schedule lastWitnessSchedule; // Témoin faisable conservé uniquement pour contrôle J2-YO
 
     private final List<Department> departments = new ArrayList<>();
@@ -73,10 +78,25 @@ public final class HospitalDataService {
 
     private final List<Runnable> stateListeners = new ArrayList<>();
 
-    // [NOTE] Initialise le service avec le jeu de démonstration (6 demandes) en mode mémoire.
-    public HospitalDataService() {
-        loadDemoDataset(DemoInstanceFactory.defaultMonday());
+    // The desktop starts with no records until its selected PostgreSQL profile connects.
+    public HospitalDataService() { applyWeek(emptyWeek("HOSPITAL", java.time.LocalDate.now().with(java.time.DayOfWeek.MONDAY))); }
+
+    /** Explicit input injection for headless tests and tools; the desktop starts empty and connects to PostgreSQL. */
+    public HospitalDataService(HospitalWeek input) { injectedData = true; applyWeek(saveAndReloadInMemory(input)); }
+    private boolean injectedData;
+    public boolean isReady() { return postgresConnected || injectedData; }
+    private void requireReady() {
+        if (!isReady()) throw new IllegalStateException("Connectez une base PostgreSQL avant de charger, modifier ou sauvegarder des données.");
     }
+
+    private static HospitalWeek emptyWeek(String code, LocalDate monday) {
+        return new HospitalWeek(new Hospital(1,code,"Centre hospitalier",java.time.ZoneId.of("Africa/Casablanca")),monday,
+                List.of(),List.of(),List.of(),List.of(),List.of(),List.of(),List.of(),List.of());
+    }
+    private DataSource activeDataSource;
+    private List<Integer> confirmedCounts = List.of(0,0,0,0,0);
+    public List<Integer> confirmedAppointmentsByDay() { return confirmedCounts; }
+
 
     // [NOTE] Enregistre un écran/contrôleur pour être prévenu automatiquement dès que les données changent.
     public void addStateListener(Runnable listener) {
@@ -105,24 +125,26 @@ public final class HospitalDataService {
         Objects.requireNonNull(config);
         DataSource ds = config.createDataSource();
         DatabaseConfig.testConnection(ds);
-        this.hospitalRepository = new HospitalRepositoryJdbc(ds);
-        this.scheduleRepository = new ScheduleRepositoryJdbc(ds);
+        var hospitals = new HospitalRepositoryJdbc(ds);
+        var schedules = new ScheduleRepositoryJdbc(ds);
+        var selected = hospitals.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn())
+                .orElse(emptyWeek(currentWeek.hospital().code(),currentWeek.startsOn()));
+        var counts = ConfirmedActivity.load(ds,selected);
+        this.hospitalRepository = hospitals;
+        this.scheduleRepository = schedules;
+        this.experimentRepository = new com.hospitalscheduler.persistence.ExperimentRepositoryJdbc(ds);
         this.optimizationService = createOptimizationService();
         this.activeDbConfig = config;
+        this.activeDataSource = ds;
         this.postgresConnected = true;
+        applyWeek(selected);
+        this.confirmedCounts = counts;
+        this.lastDatasetMetadata = new HospitalWeekJsonCodec.DatasetMetadata(config.displayName(),selected.requests().size(),null,"DATABASE");
         refreshSavedSchedules();
+        savedSchedules.stream().filter(v -> v.status() == ScheduleSnapshot.Status.CONFIRMED).findFirst().ifPresent(this::loadSavedSchedule);
         notifyStateChanged();
     }
 
-    // [NOTE] Revient en mode hors-ligne (repositories en mémoire) sans fermer l'application.
-    public void switchToInMemoryMode() {
-        this.hospitalRepository = inMemoryHospitalRepo;
-        this.scheduleRepository = inMemoryScheduleRepo;
-        this.optimizationService = createOptimizationService();
-        this.postgresConnected = false;
-        refreshSavedSchedules();
-        notifyStateChanged();
-    }
 
     // [NOTE] Construit le DefaultOptimizationService officiel relié aux repositories actifs et à OptimizerRegistry.
     private DefaultOptimizationService createOptimizationService() {
@@ -135,6 +157,17 @@ public final class HospitalDataService {
 
     public OptimizerRegistry getOptimizerRegistry() {
         return optimizerRegistry;
+    }
+
+    public ExperimentService experimentService() {
+        requireReady();
+        return new ExperimentService(hospitalRepository, scheduleRepository, experimentRepository);
+    }
+
+    public java.util.List<ScheduleSnapshot.Stored> savedExperimentCurves(String experimentCode) {
+        return experimentRepository.load(experimentCode).stream()
+                .flatMap(s -> s.snapshot().runs().stream())
+                .flatMap(r -> scheduleRepository.load(r.scheduleCode()).stream()).toList();
     }
 
     public DefaultOptimizationService getOptimizationService() {
@@ -154,17 +187,11 @@ public final class HospitalDataService {
 
     // [NOTE] Prépare la semaine active via DefaultOptimizationService.prepare(...) en garantissant sa présence en repository.
     public OptimizationService.PreparedSchedule prepareCurrentWeekForRun() {
+        requireReady();
         if (currentWeek == null) {
             throw new IllegalStateException("Aucune semaine chargée à optimiser.");
         }
-        if (hospitalRepository.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn()).isEmpty()) {
-            saveCurrentWeekToRepository();
-        }
-        return optimizationService.prepare(
-                currentWeek.hospital().code(),
-                currentWeek.startsOn(),
-                Optional.empty(),
-                lockedRequestIds);
+        return optimizationService.prepareCurrent(currentWeek, currentSchedule, lockedRequestIds);
     }
 
     // [NOTE] Construit un ExecutionPlan officiel via DefaultOptimizationService (settings + plan) pour tout moteur enregistré.
@@ -172,12 +199,16 @@ public final class HospitalDataService {
             OptimizationService.PreparedSchedule prepared,
             String scheduleCode,
             OptimizationConfiguration config) {
+        config = new OptimizationConfiguration(config.algorithmId(), config.seed(), config.maxIterations(),
+                config.maxActiveTime(), config.maxStagnantIterations(), config.weights(),
+                optimizationService.initialization(prepared), config.engineConfigJson(), config.stability());
         OptimizationService.RunSettings settings = optimizationService.settings(prepared, scheduleCode, config);
         return optimizationService.plan(prepared, settings);
     }
 
     // [NOTE] Charge une semaine complète depuis le repository actif (PostgreSQL ou Mémoire) pour un hôpital et un lundi.
     public boolean loadWeekFromRepository(String hospitalCode, LocalDate startsOn) {
+        requireReady();
         LocalDate monday = DemoInstanceFactory.ensureMonday(startsOn);
         Optional<HospitalWeek> loaded = hospitalRepository.loadWeek(hospitalCode, monday);
         if (loaded.isEmpty()) {
@@ -185,12 +216,20 @@ public final class HospitalDataService {
         }
         applyWeek(loaded.get());
         refreshSavedSchedules();
+        savedSchedules.stream().filter(v -> v.status() == ScheduleSnapshot.Status.CONFIRMED).findFirst().ifPresent(this::loadSavedSchedule);
         return true;
     }
 
     // [NOTE] Sauvegarde toute la semaine courante en base puis la recharge afin de récupérer les vrais IDs générés par PostgreSQL.
     public void saveCurrentWeekToRepository() {
-        hospitalRepository.saveWeek(currentWeek);
+        requireReady();
+        if (currentResult != null) {
+            persistWeekPreservingResult();
+            refreshSavedSchedules();
+            notifyStateChanged();
+            return;
+        }
+        hospitalRepository.saveWeek(postgresConnected ? HospitalWeekMapper.withoutStorageIds(currentWeek) : currentWeek);
         Optional<HospitalWeek> reloaded = hospitalRepository.loadWeek(
                 currentWeek.hospital().code(), currentWeek.startsOn());
         if (reloaded.isPresent()) {
@@ -200,10 +239,10 @@ public final class HospitalDataService {
     }
 
     /**
-     * Sauvegarde le résultat complet via ScheduleRepository.saveResult(...) (V004 : hard_violations,
+     * Sauvegarde le résultat complet via ScheduleRepository.saveResult(...) (hard_violations,
      * soft_cost, optimizer_status, time_zone, schedule_fitness_history).
      */
-    // [NOTE] Enregistre le planning optimisé courant (candidat + score + historique) via ScheduleRepository.saveResult (V004).
+    // [NOTE] Enregistre le planning optimisé courant (candidat + score + historique) via ScheduleRepository.saveResult (V002).
     public ScheduleSnapshot.StoredResult saveCurrentCandidate(
             String scheduleCode,
             ScheduleSnapshot.Algorithm algorithm,
@@ -242,6 +281,102 @@ public final class HospitalDataService {
         return storedResult;
     }
 
+    public void previewResult(OptimizationResult result) {
+        currentResult = result;
+        currentSchedule = result.bestSchedule();
+        currentFitness = result.bestFitness();
+        notifyStateChanged();
+    }
+
+    public void endOptimization() { optimizing = false; }
+
+    public void beginOptimization() { optimizing = true; completedRun = null; }
+
+    public void acceptRun(OptimizationService.CompletedRun run) {
+        optimizing = false;
+        completedRun = run;
+        setCurrentResult(run.result());
+        completedRun = run;
+    }
+
+    public ScheduleSnapshot.StoredResult saveCompletedRun(String code) {
+        requireReady();
+        if (optimizing) throw new IllegalStateException("Attendez la fin de l'exécution avant de sauvegarder.");
+        if (currentResult == null) throw new IllegalStateException("Aucun planning à sauvegarder.");
+        persistWeekPreservingResult();
+        ScheduleSnapshot.RunMetadata metadata;
+        if (completedRun != null) {
+            var previous = completedRun.metadata();
+            metadata = new ScheduleSnapshot.RunMetadata(code, currentWeek.hospital().code(), currentWeek.startsOn(),
+                    previous.algorithm(), previous.parametersJson(), previous.randomSeed());
+        } else {
+            metadata = new ScheduleSnapshot.RunMetadata(code, currentWeek.hospital().code(), currentWeek.startsOn(),
+                    new ScheduleSnapshot.Algorithm("manual.v1", "Modification manuelle", "1"),
+                    "{\"operation\":\"manual-edit\"}", 0);
+        }
+        var saved = scheduleRepository.saveResult(metadata, currentResult, lockedRequestIds);
+        refreshSavedSchedules();
+        notifyStateChanged();
+        return saved;
+    }
+
+    private void persistWeekPreservingResult() {
+        HospitalWeek before = currentWeek;
+        OptimizationResult result = currentResult;
+        var provenance = completedRun;
+        Set<Long> oldLocks = Set.copyOf(lockedRequestIds);
+        hospitalRepository.saveWeek(postgresConnected ? HospitalWeekMapper.withoutStorageIds(before) : before);
+        HospitalWeek stored = hospitalRepository.loadWeek(before.hospital().code(), before.startsOn()).orElseThrow();
+        var expectedCodes = before.requests().stream().filter(r -> r.status() == RequestStatus.OPEN).map(Request::code).collect(java.util.stream.Collectors.toSet());
+        var storedCodes = stored.requests().stream().filter(r -> r.status() == RequestStatus.OPEN).map(Request::code).collect(java.util.stream.Collectors.toSet());
+        if (!expectedCodes.equals(storedCodes)) throw new IllegalStateException(
+                "La base contient d'autres demandes. Rechargez la semaine et relancez le calcul avant de sauvegarder le planning.");
+        var problem = HospitalWeekMapper.toOptimizationProblem(stored);
+        Map<Long, Long> requestIds = new HashMap<>();
+        Map<Long, Long> doctorIds = new HashMap<>();
+        Map<Long, Long> roomIds = new HashMap<>();
+        for (var old : before.requests()) stored.requests().stream().filter(n -> n.code().equals(old.code())).findFirst()
+                .ifPresent(n -> requestIds.put(old.id(), n.id()));
+        for (var old : before.doctors()) stored.doctors().stream().filter(n -> n.code().equals(old.code())).findFirst()
+                .ifPresent(n -> doctorIds.put(old.id(), n.id()));
+        for (var old : before.rooms()) stored.rooms().stream().filter(n -> n.code().equals(old.code())).findFirst()
+                .ifPresent(n -> roomIds.put(old.id(), n.id()));
+        List<Appointment> appointments = result.bestSchedule().getAppointments().stream().map(a ->
+                new Appointment(problem.getRequests().stream().filter(n -> n.getId() == requestIds.get(a.getRequest().getId())).findFirst().orElseThrow(),
+                        problem.getDoctors().stream().filter(n -> n.getId() == doctorIds.get(a.getDoctor().getId())).findFirst().orElseThrow(),
+                        problem.getRooms().stream().filter(n -> n.getId() == roomIds.get(a.getRoom().getId())).findFirst().orElseThrow(), a.getTimeSlot())).toList();
+        java.util.function.Function<FitnessBreakdown, FitnessBreakdown> remap = f -> new FitnessBreakdown(f.hardViolations(), f.softCost(),
+                f.violationDetails().stream().map(d -> new FitnessBreakdown.ViolationDetail(d.constraintId(), d.count(),
+                        d.requestIds().stream().map(requestIds::get).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet()))).toList());
+        applyWeek(stored);
+        lockedRequestIds.clear();
+        oldLocks.stream().map(requestIds::get).filter(Objects::nonNull).forEach(lockedRequestIds::add);
+        currentResult = new OptimizationResult(new Schedule(appointments), remap.apply(result.bestFitness()),
+                result.history().stream().map(remap).toList(), result.status(), result.stopReason(),
+                result.completedIterations(), result.evaluationCount(), result.activeElapsed(), result.wallElapsed());
+        currentSchedule = currentResult.bestSchedule();
+        currentFitness = currentResult.bestFitness();
+        if (provenance != null) completedRun = new OptimizationService.CompletedRun(
+                new OptimizationService.PreparedSchedule(stored, problem, currentSchedule, lockedRequestIds),
+                provenance.metadata(), currentResult);
+    }
+
+    public ScheduleSnapshot.Stored confirmCurrentCandidate() {
+        if (currentResult == null || new DefaultFitnessEvaluator().evaluate(currentProblem, currentSchedule).hardViolations() != 0)
+            throw new IllegalStateException("Corrigez les conflits avant de confirmer.");
+        long expected = scheduleRepository.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn()).stream()
+                .filter(s -> s.status() == ScheduleSnapshot.Status.CONFIRMED).mapToLong(ScheduleSnapshot.Stored::id).findFirst().orElse(0);
+        var saved = saveCompletedRun("CONF-" + UUID.randomUUID());
+        var confirmed = scheduleRepository.confirmCandidate(saved.stored().snapshot().code(), expected);
+        refreshSavedSchedules();
+        notifyStateChanged();
+        return confirmed;
+    }
+
+    public Optional<OptimizationService.CompletedRun> getCompletedRun() {
+        return Optional.ofNullable(completedRun);
+    }
+
     // [NOTE] Recharge un planning candidat sauvegardé et son historique pour l'afficher dans le calendrier et les graphiques.
     public void loadSavedSchedule(ScheduleSnapshot.Stored stored) {
         Objects.requireNonNull(stored);
@@ -252,6 +387,10 @@ public final class HospitalDataService {
             lockedRequestIds.clear();
             lockedRequestIds.addAll(sr.lockedRequestIds());
             setCurrentResult(sr.result());
+            var snap = sr.stored().snapshot();
+            completedRun = new OptimizationService.CompletedRun(new OptimizationService.PreparedSchedule(
+                    currentWeek, currentProblem, currentSchedule, lockedRequestIds),
+                    new ScheduleSnapshot.RunMetadata(snap.code(), snap.hospitalCode(), snap.startsOn(), snap.algorithm(), snap.parametersJson(), snap.randomSeed()), sr.result());
         } else {
             Schedule reconstructed = HospitalWeekMapper.fromScheduleSnapshot(stored, currentWeek, currentProblem);
             lockedRequestIds.clear();
@@ -273,6 +412,10 @@ public final class HospitalDataService {
 
     // [NOTE] Met à jour la liste des versions candidates sauvegardées pour la semaine active.
     public void refreshSavedSchedules() {
+        if (postgresConnected && activeDataSource != null) {
+            try { confirmedCounts = ConfirmedActivity.load(activeDataSource,currentWeek); }
+            catch (SQLException e) { throw new IllegalStateException("Impossible de lire les rendez-vous confirmés",e); }
+        }
         if (currentWeek == null) {
             savedSchedules.clear();
             return;
@@ -292,6 +435,7 @@ public final class HospitalDataService {
     // [NOTE] Charge les 6 demandes de démonstration synthétiques (DemoInstanceFactory).
     public void loadDemoDataset(LocalDate startsOn) {
         HospitalWeek demo = DemoInstanceFactory.createDemoWeek(startsOn);
+        if (postgresConnected) demo = ExperimentService.namespace(demo, "DEMO-" + UUID.randomUUID().toString().substring(0,8) + "-");
         if (!postgresConnected) {
             demo = saveAndReloadInMemory(demo);
         }
@@ -310,6 +454,7 @@ public final class HospitalDataService {
         InstanceGenerator.Profile effectiveProfile = profile != null ? profile : InstanceGenerator.Profile.FAISABLE;
         InstanceGenerator gen = new InstanceGenerator(size, seed, effectiveProfile);
         HospitalWeek generated = gen.generateWeek(currentWeek);
+        if (postgresConnected) generated = ExperimentService.namespace(generated, "GEN-" + UUID.randomUUID().toString().substring(0,8) + "-");
         if (!postgresConnected) {
             generated = saveAndReloadInMemory(generated);
         }
@@ -418,6 +563,18 @@ public final class HospitalDataService {
             Urgency urgency,
             Window availabilityWindow,
             String requiredEquipmentCode) {
+        addRequestWithPatient(patientName, patientEmail, specialtyCode, requiredRoomTypeCode, durationMinutes, urgency, availabilityWindow, requiredEquipmentCode, List.of());
+    }
+
+    public void addRequestWithPatient(
+            String patientName,
+            String patientEmail,
+            String specialtyCode,
+            String requiredRoomTypeCode,
+            int durationMinutes,
+            Urgency urgency,
+            Window availabilityWindow,
+            String requiredEquipmentCode, List<Preference> preferences) {
 
         validateRequestData(patientName, specialtyCode, durationMinutes, availabilityWindow);
 
@@ -430,7 +587,7 @@ public final class HospitalDataService {
                 : patientEmail.trim();
 
         List<Window> windows = List.of(availabilityWindow);
-        Patient newPatient = new Patient(0, patCode, patientName.trim(), email, windows, List.of());
+        Patient newPatient = new Patient(0, patCode, patientName.trim(), email, windows, preferences);
 
         List<EquipmentQuantity> reqEquip = (requiredEquipmentCode != null && !requiredEquipmentCode.isBlank())
                 ? List.of(new EquipmentQuantity(requiredEquipmentCode, 1))
@@ -476,6 +633,18 @@ public final class HospitalDataService {
             Urgency urgency,
             Window availabilityWindow,
             String requiredEquipmentCode) {
+        updateRequestAndPatient(requestCode, patientName, patientEmail, specialtyCode, durationMinutes, urgency, availabilityWindow, requiredEquipmentCode, null);
+    }
+
+    public void updateRequestAndPatient(
+            String requestCode,
+            String patientName,
+            String patientEmail,
+            String specialtyCode,
+            int durationMinutes,
+            Urgency urgency,
+            Window availabilityWindow,
+            String requiredEquipmentCode, List<Preference> preferences) {
 
         Objects.requireNonNull(requestCode, "Le code de la demande à modifier est requis.");
         validateRequestData(patientName, specialtyCode, durationMinutes, availabilityWindow);
@@ -509,7 +678,7 @@ public final class HospitalDataService {
                 mergedWindows.add(availabilityWindow);
                 String email = (patientEmail == null || patientEmail.isBlank()) ? p.email() : patientEmail.trim();
                 updatedPatients.add(new Patient(p.id(), p.code(), patientName.trim(), email,
-                        new ArrayList<>(mergedWindows), p.preferences()));
+                        new ArrayList<>(mergedWindows), preferences == null ? p.preferences() : preferences));
             } else {
                 updatedPatients.add(p);
             }
@@ -826,6 +995,9 @@ public final class HospitalDataService {
 
     // [NOTE] Met à jour la semaine courante, recalcule l'OptimizationProblem Core, vide le planning précédent et notifie l'UI.
     private void applyWeek(HospitalWeek week) {
+        week = HospitalWeekMapper.ensurePositiveIdsForPreview(week);
+        lockedRequestIds.clear();
+        this.completedRun = null;
         this.currentWeek = week;
         this.currentProblem = HospitalWeekMapper.toOptimizationProblem(week);
         this.currentSchedule = new Schedule(List.of());
@@ -859,6 +1031,7 @@ public final class HospitalDataService {
 
     // [NOTE] Enregistre le dernier OptimizationResult calculé par un moteur et notifie tous les écrans.
     public void setCurrentResult(OptimizationResult result) {
+        completedRun = null;
         this.currentResult = result;
         this.currentSchedule = (result != null) ? result.bestSchedule() : new Schedule(List.of());
         this.currentFitness = (result != null) ? result.bestFitness() : null;
@@ -866,6 +1039,20 @@ public final class HospitalDataService {
     }
 
     // ==================== VERROUS, DRAG-AND-DROP & REPLANIFICATION (TÂCHE 3) ====================
+
+    public record EditorSnapshot(HospitalWeek week, OptimizationResult result, Set<Long> locks, OptimizationService.CompletedRun provenance) { }
+
+    public EditorSnapshot editorSnapshot() {
+        return new EditorSnapshot(currentWeek, currentResult, Set.copyOf(lockedRequestIds), completedRun);
+    }
+
+    public void restoreEditor(EditorSnapshot snapshot) {
+        if (!postgresConnected) saveAndReloadInMemory(snapshot.week());
+        applyWeek(snapshot.week());
+        lockedRequestIds.clear(); lockedRequestIds.addAll(snapshot.locks());
+        if (snapshot.result() != null) previewResult(snapshot.result());
+        completedRun = snapshot.provenance();
+    }
 
     public record MoveOutcome(FitnessBreakdown before, FitnessBreakdown after, boolean moved) { }
 
@@ -948,7 +1135,19 @@ public final class HospitalDataService {
             OptimizationParameters params,
             FitnessEvaluator evaluator,
             StoppingPolicy policy) {
+        return rescheduleDoctorAbsence(doctorCode, dayIndex, optimizer, params, evaluator, policy, null);
+    }
 
+    public RescheduleOutcome rescheduleDoctorAbsence(
+            String doctorCode,
+            int dayIndex,
+            Optimizer optimizer,
+            OptimizationParameters params,
+            FitnessEvaluator evaluator,
+            StoppingPolicy policy, OptimizationConfiguration configuration) {
+
+        EditorSnapshot before = editorSnapshot();
+        try {
         Objects.requireNonNull(doctorCode, "doctorCode");
         Objects.requireNonNull(optimizer, "optimizer");
         if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
@@ -959,6 +1158,8 @@ public final class HospitalDataService {
         }
 
         // Sauvegarde du planning précédent avant modification de la semaine
+        ScheduleSnapshot.Stored sourceVersion = configuration == null ? null
+                : saveCompletedRun("SOURCE-" + UUID.randomUUID()).stored();
         Schedule previousSchedule = currentSchedule;
         Set<Long> locksSnapshot = new HashSet<>(lockedRequestIds);
 
@@ -1007,13 +1208,11 @@ public final class HospitalDataService {
         lockedRequestIds.clear();
         lockedRequestIds.addAll(locksSnapshot);
 
-        OptimizationRequest req = new OptimizationRequest(
-                currentProblem, params, evaluator, warmStart, lockedRequestIds, policy, new RunControl());
-        OptimizationResult result = optimizer.optimize(req, p -> {});
-        setCurrentResult(result);
-
-        int changed = countChangedBookings(previousSchedule, result.bestSchedule());
-        return new RescheduleOutcome(result, changed, lockedRequestIds.size());
+        return executeRescheduling(previousSchedule, warmStart, optimizer, params, evaluator, policy, configuration, sourceVersion);
+        } catch (RuntimeException failure) {
+            restoreEditor(before);
+            throw failure;
+        }
     }
 
     // [NOTE] Ajoute une arrivée urgente et replanifie à partir du planning actuel tout en préservant les rendez-vous verrouillés.
@@ -1026,7 +1225,21 @@ public final class HospitalDataService {
             OptimizationParameters params,
             FitnessEvaluator evaluator,
             StoppingPolicy policy) {
+        return rescheduleUrgentArrival(patientName, specialtyCode, durationMinutes, dayIndex, optimizer, params, evaluator, policy, null);
+    }
 
+    public RescheduleOutcome rescheduleUrgentArrival(
+            String patientName,
+            String specialtyCode,
+            int durationMinutes,
+            int dayIndex,
+            Optimizer optimizer,
+            OptimizationParameters params,
+            FitnessEvaluator evaluator,
+            StoppingPolicy policy, OptimizationConfiguration configuration) {
+
+        EditorSnapshot before = editorSnapshot();
+        try {
         Objects.requireNonNull(optimizer, "optimizer");
         if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
             throw new IllegalStateException("Générez d'abord un planning avant d'ajouter une arrivée urgente.");
@@ -1035,6 +1248,8 @@ public final class HospitalDataService {
             throw new IllegalArgumentException("Le jour de l'urgence doit être compris entre 0 (Lundi) et 4 (Vendredi).");
         }
 
+        ScheduleSnapshot.Stored sourceVersion = configuration == null ? null
+                : saveCompletedRun("SOURCE-" + UUID.randomUUID()).stored();
         Schedule previousSchedule = currentSchedule;
         Set<Long> locksSnapshot = new HashSet<>(lockedRequestIds);
 
@@ -1046,13 +1261,43 @@ public final class HospitalDataService {
         lockedRequestIds.clear();
         lockedRequestIds.addAll(locksSnapshot);
 
-        OptimizationRequest req = new OptimizationRequest(
-                currentProblem, params, evaluator, warmStart, lockedRequestIds, policy, new RunControl());
-        OptimizationResult result = optimizer.optimize(req, p -> {});
-        setCurrentResult(result);
+        return executeRescheduling(previousSchedule, warmStart, optimizer, params, evaluator, policy, configuration, sourceVersion);
+        } catch (RuntimeException failure) {
+            restoreEditor(before);
+            throw failure;
+        }
+    }
 
-        int changed = countChangedBookings(previousSchedule, result.bestSchedule());
-        return new RescheduleOutcome(result, changed, lockedRequestIds.size());
+    private RescheduleOutcome executeRescheduling(Schedule previous, Schedule warmStart, Optimizer optimizer,
+            OptimizationParameters parameters, FitnessEvaluator baseEvaluator, StoppingPolicy policy,
+            OptimizationConfiguration configuration, ScheduleSnapshot.Stored source) {
+        SchedulingInputs.locks(currentProblem, warmStart, lockedRequestIds);
+        FitnessEvaluator evaluator = baseEvaluator;
+        OptimizationConfiguration stable = null;
+        if (configuration != null) {
+            var reference = previous.getAppointments().stream().map(a ->
+                    new com.hospitalscheduler.optimization.config.StabilityObjective.Reference(a.getRequest().getId(),
+                            a.getDoctor().getId(), a.getRoom().getId(), a.getTimeSlot().getStart())).toList();
+            var objective = new com.hospitalscheduler.optimization.config.StabilityObjective(source.id(),
+                    source.snapshot().code(), currentWeek.startsOn(), 0, reference, "stability-normalized.v1");
+            stable = new OptimizationConfiguration(configuration.algorithmId(), configuration.seed(), configuration.maxIterations(),
+                    configuration.maxActiveTime(), configuration.maxStagnantIterations(), configuration.weights(),
+                    "saved-schedule.v1", configuration.engineConfigJson(), Optional.of(objective));
+            evaluator = new com.hospitalscheduler.optimization.config.OptimizationConfigurationCodec().evaluator(stable, currentProblem);
+        }
+        var request = new OptimizationRequest(currentProblem, parameters, evaluator, warmStart,
+                lockedRequestIds, policy, new RunControl());
+        var result = optimizer.optimize(request, p -> {});
+        setCurrentResult(result);
+        if (stable != null) {
+            var metadata = new ScheduleSnapshot.RunMetadata("RESCHEDULE-" + UUID.randomUUID(), currentWeek.hospital().code(),
+                    currentWeek.startsOn(), optimizerRegistry.algorithm(stable.algorithmId()),
+                    new com.hospitalscheduler.optimization.config.OptimizationConfigurationCodec().encode(stable), stable.seed());
+            completedRun = new OptimizationService.CompletedRun(new OptimizationService.PreparedSchedule(
+                    currentWeek, currentProblem, warmStart, lockedRequestIds), metadata, result);
+            currentFitness = baseEvaluator.evaluate(currentProblem, result.bestSchedule());
+        }
+        return new RescheduleOutcome(result, countChangedBookings(previous, result.bestSchedule()), lockedRequestIds.size());
     }
 
     // [NOTE] Reconstruit un planning de départ aligné sur currentProblem en conservant les anciens rendez-vous + en plaçant les nouveaux.
@@ -1106,12 +1351,10 @@ public final class HospitalDataService {
         int changed = 0;
         for (Appointment a : after.getAppointments()) {
             Appointment old = beforeMap.get(a.getRequest().getId());
-            if (old == null) {
-                changed++;
-            } else if (a.getDoctor().getId() != old.getDoctor().getId()
+            if (old != null && (a.getDoctor().getId() != old.getDoctor().getId()
                     || a.getRoom().getId() != old.getRoom().getId()
                     || !a.getTimeSlot().getStart().equals(old.getTimeSlot().getStart())
-                    || !a.getTimeSlot().getEnd().equals(old.getTimeSlot().getEnd())) {
+                    || !a.getTimeSlot().getEnd().equals(old.getTimeSlot().getEnd()))) {
                 changed++;
             }
         }
