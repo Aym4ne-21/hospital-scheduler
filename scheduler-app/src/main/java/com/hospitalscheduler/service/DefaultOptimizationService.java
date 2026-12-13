@@ -27,6 +27,17 @@ public final class DefaultOptimizationService implements OptimizationService {
 
     @Override public PreparedSchedule prepare(String hospitalCode, LocalDate monday, Optional<String> initialScheduleCode,
                                                Set<Long> additionalLockedRequestIds) {
+        return prepare(hospitalCode, monday, initialScheduleCode, additionalLockedRequestIds, Optional.empty());
+    }
+
+    /** Prepares from an immutable stored timetable against freshly loaded hospital data. */
+    PreparedSchedule prepareRescheduling(ScheduleSnapshot.Stored source, Set<Long> additionalLockedRequestIds) {
+        return prepare(source.snapshot().hospitalCode(), source.snapshot().startsOn(), Optional.empty(),
+                additionalLockedRequestIds, Optional.of(source));
+    }
+
+    private PreparedSchedule prepare(String hospitalCode, LocalDate monday, Optional<String> initialScheduleCode,
+                                     Set<Long> additionalLockedRequestIds, Optional<ScheduleSnapshot.Stored> source) {
         text(hospitalCode); HospitalWeek.requireMonday(monday); Objects.requireNonNull(initialScheduleCode);
         Set<Long> locks = new HashSet<>(Set.copyOf(additionalLockedRequestIds));
         HospitalWeek week = hospitals.loadWeek(hospitalCode, monday)
@@ -36,7 +47,12 @@ public final class DefaultOptimizationService implements OptimizationService {
         OptimizationProblem problem = Objects.requireNonNull(mapper.apply(week));
         SchedulingInputs.mappedIds(week, problem);
         Schedule seed;
-        if (initialScheduleCode.isPresent()) {
+        if (source.isPresent()) {
+            var snapshot = source.get().snapshot();
+            snapshot.assignments().stream().filter(ScheduleSnapshot.Assignment::locked).forEach(a -> locks.add(a.requestId()));
+            Schedule previous = new CoreModelMapper().toSchedule(snapshot, problem, week.hospital().timeZone());
+            seed = new ReschedulingService(monday).prepareInitialSchedule(problem, previous, locks);
+        } else if (initialScheduleCode.isPresent()) {
             String code = initialScheduleCode.get();
             var saved = load(code, problem).orElseThrow(() -> new NoSuchElementException("Saved result not found: " + code));
             if (!saved.stored().snapshot().hospitalCode().equals(hospitalCode) || !saved.stored().snapshot().startsOn().equals(monday))
@@ -45,7 +61,7 @@ public final class DefaultOptimizationService implements OptimizationService {
         } else seed = new GreedyScheduleConstructor(monday).createSeed(problem, List.of());
         SchedulingInputs.locks(problem, seed, locks);
         PreparedSchedule prepared = new PreparedSchedule(week, problem, seed, locks);
-        origins.put(prepared, initialScheduleCode.isPresent() ? "saved-schedule.v1" : "structural-seed.v1");
+        origins.put(prepared, source.isPresent() || initialScheduleCode.isPresent() ? "saved-schedule.v1" : "structural-seed.v1");
         return prepared;
     }
 
@@ -54,7 +70,7 @@ public final class DefaultOptimizationService implements OptimizationService {
         requireOrigin(prepared, config);
         var metadata = new ScheduleSnapshot.RunMetadata(scheduleCode, prepared.week().hospital().code(), prepared.week().startsOn(),
                 registry.algorithm(config.algorithmId()), codec.encode(config), config.seed());
-        return new RunSettings(metadata, config.engineConfigJson(), config.parameters(), config.stoppingPolicy(), codec.evaluator(config));
+        return new RunSettings(metadata, config.engineConfigJson(), config.parameters(), config.stoppingPolicy(), codec.evaluator(config, prepared.problem()));
     }
 
     @Override public ExecutionPlan plan(PreparedSchedule prepared, RunSettings settings) {
@@ -62,12 +78,10 @@ public final class DefaultOptimizationService implements OptimizationService {
         OptimizationConfiguration config = configuration(settings.metadata());
         requireOrigin(prepared, config);
         if (!config.parameters().equals(settings.parameters()) || !config.stoppingPolicy().equals(settings.stoppingPolicy())
-                || !codec.matchesEvaluator(config, settings.evaluator()))
+                || !codec.matchesEvaluator(config, settings.evaluator(), prepared.problem()))
             throw new IllegalArgumentException("Typed settings or evaluator differ from persisted configuration; use settings(...) to create them");
         String engine = codec.engineConfig(config.algorithmId(), settings.engineConfigJson());
         if (!engine.equals(config.engineConfigJson())) throw new IllegalArgumentException("Engine settings differ from persisted configuration");
-        if (config.algorithmId().equals("bb.v1") && !prepared.lockedRequestIds().isEmpty())
-            throw new IllegalArgumentException("Current Branch and Bound does not support locked requests");
         return new ExecutionPlan(prepared, settings, registry.create(config.algorithmId(), prepared.week().startsOn(), engine));
     }
 
@@ -103,7 +117,7 @@ public final class DefaultOptimizationService implements OptimizationService {
     private ScheduleSnapshot.StoredResult canonical(ScheduleSnapshot.StoredResult stored, OptimizationProblem problem) {
         Objects.requireNonNull(stored);
         var snapshot = stored.stored().snapshot(); var result = stored.result();
-        configuration(new ScheduleSnapshot.RunMetadata(snapshot.code(), snapshot.hospitalCode(), snapshot.startsOn(), snapshot.algorithm(), snapshot.parametersJson(), snapshot.randomSeed()));
+        OptimizationConfiguration config = configuration(new ScheduleSnapshot.RunMetadata(snapshot.code(), snapshot.hospitalCode(), snapshot.startsOn(), snapshot.algorithm(), snapshot.parametersJson(), snapshot.randomSeed()));
         if (result.evaluationCount() < 1 || snapshot.optimizerStatus() == null || !snapshot.optimizerStatus().equals(result.status().name())
                 || !Objects.equals(snapshot.finalFitness(), result.bestFitness()) || !snapshot.history().equals(result.history()))
             throw new IllegalStateException("Stored result lacks consistent execution metadata or fitness diagnostics");
@@ -111,6 +125,11 @@ public final class DefaultOptimizationService implements OptimizationService {
         if (!flags.equals(stored.lockedRequestIds())) throw new IllegalStateException("Stored lock metadata differs from assignments");
         Schedule schedule = SchedulingInputs.canonical(result.bestSchedule(), problem);
         new Neighborhood(snapshot.startsOn()).enumerate(problem, schedule, flags, () -> false);
+        if (config.stability().isPresent()) {
+            if (!config.stability().get().monday().equals(snapshot.startsOn())
+                    || !codec.evaluator(config, problem).evaluate(problem, schedule).equals(result.bestFitness()))
+                throw new IllegalStateException("Stored stability fitness cannot be reproduced with supplied hospital data");
+        }
         var assignments = new HashMap<Long, ScheduleSnapshot.Assignment>(); snapshot.assignments().forEach(a -> assignments.put(a.requestId(), a));
         if (assignments.size() != schedule.getAppointments().size()) throw new IllegalStateException("Stored assignments differ from result");
         for (Appointment a : schedule.getAppointments()) {
@@ -129,6 +148,8 @@ public final class DefaultOptimizationService implements OptimizationService {
     }
     private void requireOrigin(PreparedSchedule prepared, OptimizationConfiguration config) {
         Objects.requireNonNull(prepared); Objects.requireNonNull(config);
+        if (config.stability().isPresent() && !config.stability().get().monday().equals(prepared.week().startsOn()))
+            throw new IllegalArgumentException("Stability objective belongs to another week");
         if (!config.initialization().equals(origins.get(prepared))) throw new IllegalArgumentException("Prepare inputs with this service using the configured initialization policy");
     }
     private void verify(CompletedRun expected, ScheduleSnapshot.StoredResult actual) {
