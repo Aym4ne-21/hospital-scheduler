@@ -7,6 +7,8 @@ import com.hospitalscheduler.model.Doctor;
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.*;
+import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
+import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.ui.AlgorithmSettingsController;
@@ -279,19 +281,20 @@ class AppIntegrationTest {
         assertEquals(6, service.getRequests().size());
     }
 
-    // [NOTE] Vérifie J3-YO : exécution Glouton + DefaultFitnessEvaluator + sauvegarde/rechargement candidat.
+    // [NOTE] Vérifie J3-YO : exécution du GreedyOptimizer d'Aymane + DefaultFitnessEvaluator + sauvegarde/rechargement candidat.
     @Test
     void j3GreedyOptimizerProducesFeasibleScheduleAndSavesCandidate() {
         HospitalDataService service = new HospitalDataService();
         OptimizationProblem problem = service.getCurrentProblem();
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
-        Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(problem, evaluator);
         OptimizationParameters params = new OptimizationParameters(42L, 100);
         StoppingPolicy policy = new StoppingPolicy(100, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
 
         OptimizationRequest req = new OptimizationRequest(
                 problem, params, evaluator, initial, Set.of(), policy, new RunControl());
-        GreedyDemoOptimizer greedy = new GreedyDemoOptimizer("Glouton");
+        GreedyOptimizer greedy = new GreedyOptimizer(constructor);
         OptimizationResult result = greedy.optimize(req, p -> {});
 
         assertEquals(6, result.bestSchedule().getAppointments().size());
@@ -315,7 +318,8 @@ class AppIntegrationTest {
         HospitalDataService service = new HospitalDataService();
         OptimizationProblem problem = service.getCurrentProblem();
         FitnessEvaluator evaluator = new DefaultFitnessEvaluator(1.0, 1.0, 1.0);
-        Schedule initial = GreedyDemoOptimizer.buildInitialSchedule(problem);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(problem, evaluator);
         OptimizationParameters params = new OptimizationParameters(42L, 5000);
         StoppingPolicy policy = new StoppingPolicy(5000, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
 
