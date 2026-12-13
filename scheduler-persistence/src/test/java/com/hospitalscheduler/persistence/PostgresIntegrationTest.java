@@ -72,7 +72,7 @@ abstract class PostgresIntegrationTest {
 
 
     protected List<String> migrations() {
-        return List.of("V001__hospital.sql", "V002__schedules.sql");
+        return List.of("V001__hospital.sql", "V002__schedules.sql", "V003__experiments.sql");
     }
 
     protected void executeMigration(Connection connection, String filename) throws Exception {
