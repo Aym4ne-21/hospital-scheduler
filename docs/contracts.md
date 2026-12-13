@@ -619,10 +619,10 @@ configs before factories are invoked. Factories must return a fresh engine for
 each run and retain no run-specific mutable state. Config parsers must reject unknown
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
-`implemented()` registers `greedy.v1`, `bb.v1` and `ga.v1`. Greedy and B&B use typed
+`implemented()` registers `greedy.v1`, `bb.v1`, `ga.v1`, `hc.v1`, `tabu.v1` and `sa.v1`. Greedy and B&B use typed
 `NoConfig` and accept only an empty JSON object (with JSON whitespace inside). GA uses
-`GeneticConfig` (section 13). Reserved IDs `hc.v1`, `sa.v1`, `tabu.v1`, `memetic.v1`
-remain outside the default catalog. Tabu Search supplies its own composable
+`GeneticConfig` (section 13). Reserved ID `memetic.v1`
+remains outside the default catalog. Tabu Search uses its existing composable
 `TabuSearchOptimizer.registration()`; its implementation and settings are unchanged.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
@@ -746,8 +746,8 @@ UI races are distinct from sequential fair comparison experiments.
 
 ### 11.6 Rescheduling and persistence extension boundaries
 
-The following signatures are reserved for the later rescheduling implementation,
-not provided as placeholder classes in this branch:
+The rescheduling preparation/counting methods below are implemented in section 14.
+`StabilityFitnessEvaluator` remains a reserved signature, not a provided placeholder:
 
 ```java
 // ReschedulingService, app service package
@@ -807,8 +807,63 @@ The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
 `engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
 `matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
 all fields shown in section 11.4; null is allowed only for absent stopping limits.
-Supported algorithms are Greedy, B&B and GA. Greedy and B&B require an empty engine
-object; GA accepts the typed options in section 13. Initialization
+Supported algorithms are Greedy, B&B, GA, Hill Climbing, Tabu Search and Simulated Annealing. Greedy and B&B require an empty engine
+object; GA accepts the typed options in section 13. Hill Climbing accepts `strategy`
+(`STEEPEST_DESCENT` by default or `FIRST_IMPROVEMENT`), `maxRestarts` (default 0,
+nonnegative) and `restartSteps` (default 4, positive). Tabu Search reuses its existing
+settings: `tenure` (default 15, positive), `aspiration` (default true),
+`diversification` (default true) and `diversificationAfter` (default 20, positive).
+Omitted options receive these defaults; canonical encoding records all effective settings.
+The Boolean Tabu options require JSON booleans. Stability mode remains restricted
+to the previously verified Greedy, B&B and GA engines; HC, Tabu and SA reject that objective.
+SA uses the existing cooling and optimizer constructors with the following engine options:
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `cooling` | `GEOMETRIC` | `GEOMETRIC`, `LINEAR` |
+| `initialTemperature` | 100 | finite, positive |
+| `minTemperature` | 0.01 | finite, positive, at most initial temperature |
+| `alpha` | 0.95 | geometric only, strictly between 0 and 1 |
+| `step` | 1 | linear only, finite and positive |
+| `hardPenaltyWeight` | 10000 | finite and positive |
+| `autoCalibrateT0` | false | JSON boolean |
+| `targetInitialAcceptance` | 0.8 | strictly between 0 and 1 |
+| `calibrationSamples` | 20 | nonnegative integer |
+| `reheatingEnabled` | false | JSON boolean |
+| `reheatStagnationThreshold` | 50 | positive integer |
+| `reheatFactor` | 2 | finite, greater than 1 |
+| `maxReheats` | 3 | nonnegative integer |
+
+Canonical SA JSON includes all effective options and only the selected cooling rate.
+Unknown options, duplicate fields, wrong types and irrelevant cooling parameters are rejected.
+SA acceptance and calibration use the same lexicographic transition cost. Let `dH` and `dS`
+be candidate minus current fitness and P be the configured positive `hardPenaltyWeight`:
+
+- At equal H, the transition cost is `dS`, preserving ordinary soft-cost units.
+- Otherwise it is `sign(dH) * (P * abs(dH) + max(0, sign(dH) * dS))`.
+
+Opposing soft changes cannot cancel a hard change; reinforcing soft changes increase its
+magnitude. The sign therefore agrees with shared hard-first ordering for every valid
+FitnessBreakdown, independently of cost scale, repeated shifts or workload ratios. The
+two magnitude terms are nonnegative; overflow saturates to Double.MAX_VALUE without
+cancellation or sign reversal. Same-H subtraction of finite nonnegative costs remains
+finite and retains every representable strict improvement, including subnormal differences.
+The transition is antisymmetric. Metropolis acceptance remains `exp(-positiveCost/T)`,
+and calibration uses the mean of these same positive transition costs. Calibration avoids
+overflow and caps unrepresentable temperatures. No soft-cost ceiling or runtime bound rejection
+is imposed by the optimizer.
+
+This is a lexicographic transition rule, not a difference of one global scalar potential;
+it does not claim equilibrium sampling or detailed balance. Absolute scalar helpers
+`energy(...)` and `delta(...)` remain available for explicitly bounded scalar inputs,
+but are not used for optimization or calibration. Their existing validation remains intact.
+The shared hard-penalty estimate is not a general bound: waiting depends on the actual
+time horizon, idle cost counts each shift, and workload imbalance depends on assigned
+minutes divided by each positive net availability. Duplicating those fitness calculations
+to create an SA-specific bound is avoided. The shared rounded absolute scalar-energy
+method is also unsuitable for preserving very small same-H soft differences.
+
+Initialization
 is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
 Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
 integer settings and out-of-range numbers are errors. Weights must be finite and
@@ -860,7 +915,9 @@ Prepared snapshots belong to the service instance that created them; weak owners
 entries retain initialization provenance without retaining completed snapshots
 indefinitely. `settings(prepared, code, config)` creates canonical metadata and a
 matching evaluator. `plan` validates those settings and constructs a fresh engine.
-Until B&B supports locks, planning B&B with nonempty locks fails explicitly.
+The integrated B&B implementation supports compatible locks; the obsolete service
+rejection has been removed. Rescheduling preparation rejects medically incompatible
+locks before any selected optimizer starts.
 
 Once the user selects a completed run, invoke `service.save(completedRun)` as an
 explicit action off the FX thread. It saves once, verifies the returned candidate,
@@ -1030,3 +1087,180 @@ child context until that invocation ends. Its memory use is proportional to the 
 quota times schedule size; the default quota is 20, but very large quotas can retain
 substantial memory. Compact provenance or quota redesign is deferred. This does not
 weaken validation or permit accepting an unscored local result.
+
+## 14. Rescheduling preparation and immutable editing
+
+### 14.1 Scope and objective status
+
+`ReschedulingService(LocalDate monday)` prepares absence and newly persisted urgent
+request scenarios from a completed stored timetable. Save/reload hospital edits through
+the existing data service first. `prepare(optimizationService, source, additionalLocks)`
+loads the updated week and maps it once through `DefaultOptimizationService`. The
+existing `CoreModelMapper.toSchedule` uses the authoritative hospital timezone to
+restore source assignments with updated canonical entities. All surviving assignments
+retain doctor, room, start and end; the shared Greedy scaffold supplies only missing
+requests. No unrelated starting timetable is generated.
+
+`PreparedRescheduling` retains the complete immutable `Stored` source (ID, code,
+status, creation time, metadata and original assignments), the canonical reference
+schedule and the normal `OptimizationService.PreparedSchedule`. Its reference must
+round-trip to the original stored assignments. Persisted locks are unioned with
+explicit additional locks and medically incompatible locks are rejected with shared
+evaluator diagnostics. Removed requests/resources and changed durations require an
+explicit policy and are rejected in this slice. Existing transition-week restrictions
+continue to apply.
+
+`planBaseFitness(...)` opts into the existing `(H,S)` objective. `planStability(...)`
+provides the restricted exact-integer `(H,C,S)` mode in section 15. Shared fitness
+classes, teammate algorithms and stopping contracts remain unchanged. General
+fractional/workload stability and scalar-energy optimizers are not enabled.
+
+### 14.2 Runs, diagnostics and saving
+
+```java
+ReschedulingService rescheduling = new ReschedulingService(monday);
+var prepared = rescheduling.prepare(optimizationService, sourceVersion, additionalLocks);
+// config.initialization() must be "saved-schedule.v1".
+var plan = rescheduling.planBaseFitness(optimizationService, prepared, newCandidateCode, config);
+RunHandle handle = runManager.submit(plan.optimizer(), plan::request, eventListener);
+var completed = handle.result().thenApply(plan::completed);
+var diagnostics = completed.thenApply(run -> rescheduling.diagnostics(prepared, run));
+// Later, only on an explicit save action:
+// rescheduling.saveCandidate(optimizationService, prepared, selectedCompletedRun);
+```
+
+`Diagnostics.before` re-evaluates the complete prepared starting timetable against
+updated data, including new requests. `after` re-evaluates the result with the run's
+persisted configuration and must match its recorded best fitness. Diagnostic scoring
+is outside run counters and does not alter any OptimizationResult field. Changed IDs
+are old requests whose doctor, room or start changed; newly inserted requests are
+excluded. End-only differences are not displacements; structural validation still
+requires exact duration. Removed old requests are errors. `compareStability` compares
+diagnostics by `(H,C,S)` for reporting only, using shared fitness ordering for the soft
+tie-break. This comparison is never substituted for optimizer fitness.
+
+Saving reuses the existing explicit candidate workflow and checks fitness before
+writing. The candidate code must differ from the source code. The source is never
+confirmed, archived, replaced or overwritten. Base-fitness preparation retains source provenance in memory. Stability mode also
+persists the source identity and reference triplets through the optional objective
+configuration described below. There is still no hospital-data revision token or
+transactional source-version foreign key; optimistic replacement remains a
+persistence-owner contract, not competing SQL.
+
+### 14.3 Business editing operations
+
+`ScheduleService(monday, evaluator)` is headless. `evaluate(problem,schedule,locks)`
+returns immutable `State(EvaluatedSchedule, lockedRequestIds)`. `edit(problem,state,move)`
+uses the existing `MoveDescriptor.applyTo`, rejects locked moves and structural/grid
+errors, validates canonical scheduling data and immediately recomputes fitness.
+Conflicting candidates remain inspectable with their hard diagnostics.
+`withLock(problem,state,requestId,locked)` returns a new state; locking validates the
+selected locked subset through the shared evaluator, while unlocking is explicit.
+Cached state fitness is not trusted by `requireFeasibleForConfirmation`: it recomputes
+fitness and rejects H>0. That method checks a local precondition only and performs no
+confirmation or database write.
+
+The repository still has no public confirmation/replacement port. Atomic revision
+checks, global doctor/room exclusion, replacement and rollback remain persistence
+integration requirements. The UI adapter must dispatch events on the FX thread and
+retain the source/prepared record while displaying diagnostics; no JavaFX controller,
+JDBC implementation or UI data service is changed by this slice.
+
+## 15. Restricted exact-integer stability objective
+
+`planStability(optimization, prepared, candidateCode, baseConfig)` captures the actual
+source reference, validates weights/bounds and creates a normal ExecutionPlan. The
+verified catalog is Greedy, GA and B&B. No HC, Tabu, SA or Memetic registration is
+added by this change. The evaluator implements FitnessEvaluator through composition,
+so B&B takes its existing zero lower bound instead of the base waiting-cost bound.
+FitnessBreakdown, FitnessEvaluator, DefaultFitnessEvaluator and teammate algorithms
+are unchanged. The extracted existing `ScheduleChanges.changedRequestIds` rule is
+shared by the service and evaluator; new requests do not contribute to C.
+
+### 15.1 Bound and exactness proof
+
+Accepted data are complete canonical schedules on the selected Monday's 15-minute
+week, with positive grid durations <=10080 minutes. All request availability, doctor
+working hours and unavailability windows must already be clipped to that week and
+aligned to the grid. Invalid data are rejected before delegation. Waiting and idle
+weights must be nonnegative integers <=2^53-1; workload weight must be exactly zero.
+The JSON decoder checks integer weights before conversion to double, including
+fractional decimals which would otherwise round to an integer.
+
+Let U be the sum of max(urgency,0), K the number of doctor working-hour intervals,
+and w_wait,w_idle the integer weights. For every accepted candidate, feasible or not:
+
+- Each positive waiting delay is an integer number of quarter hours <=672, so
+  unweighted waiting <=672*U.
+- Positive gaps between appointments sorted by start are disjoint within each
+  working interval. Subtracting unavailable overlap and clamping at zero cannot
+  increase a gap. Idle <=672*K, including overlapping or duplicate working intervals
+  counted separately. Using doctor count instead of interval count would be unsafe.
+- Thus 0<=S<=B=672*(w_wait*U+w_idle*K). B is computed with BigInteger before narrowing.
+  No bound is inferred from the initial schedule or only feasible candidates.
+- Every contributing delay/gap is integral on this grid. With a positive integer
+  weight, the bound ensures each nonnegative product and partial sum stays within
+  the exact integer range of double. Zero-weight terms contribute exactly zero;
+  workload is computed by the unchanged delegate but is finite and has weight zero.
+  Therefore the returned S is an exact integer. Runtime guards also reject any
+  fractional or out-of-bound raw score.
+
+Set M=B+1 and freeze B in the objective metadata. With N old reference requests,
+require B<2^53-1 and N*M+B<=2^53-1, using checked integer arithmetic. Since 0<=C<=N,
+M*C+S is an exactly representable nonnegative double integer. Encoding is computed
+with checked long multiplication/addition and converted to double only at the end.
+If C decreases by one, the minimum improvement in encoded cost is M-B=1, regardless
+of S. For equal C, encoded ordering is exactly S ordering. H and its diagnostics are
+returned unchanged, so existing fitness comparison implements `(H,C,S)` exactly.
+Stagnation/best tracking use that same encoded ordering without another clock or run.
+
+Unsupported weights, unclipped/off-grid windows, changed bounds, missing reference
+entities and unsafe numeric ranges are explicit errors. Integer exactness is not
+claimed for general fractional weights, workload imbalance or arbitrary scalar-energy
+algorithms. No arbitrary penalty constant is used.
+
+### 15.2 Backward-compatible objective metadata and persistence
+
+OptimizationConfiguration adds optional StabilityObjective; the existing seven- and
+eight-argument constructors remain available and produce base-fitness settings. Old
+schema-v1 JSON is unchanged. Stability JSON adds one optional versioned object:
+
+```json
+"objective": {
+  "type": "stability-integer.v1",
+  "sourceVersionId": 99,
+  "sourceCode": "confirmed-source",
+  "monday": "2026-11-16",
+  "softBound": 2688,
+  "reference": {
+    "1": {"doctorId": 1, "roomId": 1, "start": "2026-11-16T09:00"}
+  }
+}
+```
+
+References contain only the old IDs and local-civil-time triplets used by the existing
+change rule. They are sorted by request ID for canonical encoding. The source version
+and code remain traceable without requiring a new SQL column. The integer encoding
+rule is fixed by its objective version; M is reconstructed as B+1. Unknown versions,
+fields, duplicate references and invalid ranges are rejected. Metadata exceeding the
+existing 65536-character configuration limit is rejected before execution/saving.
+Older readers reject this new objective field rather than treating encoded scores as
+ordinary soft cost.
+
+`codec.evaluator(config, problem)` reconstructs the decorator with current canonical
+entities and verifies the frozen bound. Calling the context-free evaluator factory
+with a stability configuration fails explicitly. Service provenance checks bind the
+evaluator to its exact problem snapshot. Saved results retain encoded soft costs and
+encoded histories, preserving all nine result fields. Existing PostgreSQL soft-cost
+and history columns are double precision and parameters are JSONB; no migration or
+JDBC implementation change is needed. The existing candidate save/read-back checks
+compare the complete configuration, including the objective. Stability loads also
+recompute and verify encoded best fitness; incompatible supplied data are rejected.
+
+Diagnostics expose raw before/after FitnessBreakdown separately from changed IDs/count;
+encoded optimizer fitness is not relabelled as raw S. UI progress/history consumers
+must label the encoded objective accordingly. A different dataset can invalidate the
+bound or score; this configuration is not a replacement for a dataset snapshot or
+revision-checked confirmation transaction. Actual JDBC round-trip execution remains
+part of persistence integration testing; focused service tests use the existing
+in-memory repository.

@@ -14,6 +14,40 @@ import static com.hospitalscheduler.service.ServiceFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DefaultOptimizationServiceTest {
+    @Test void registeredLocalSearchPlansRunThroughManagerAndPersistConfiguration() throws Exception {
+        var service = service(week());
+        var prepared = service.prepare("hospital", MONDAY, Optional.empty(), Set.of(1L));
+        for (var entry : Map.of("hc.v1", "{\"strategy\":\"FIRST_IMPROVEMENT\",\"maxRestarts\":1,\"restartSteps\":2}",
+                "tabu.v1", "{\"tenure\":3,\"aspiration\":false,\"diversification\":true,\"diversificationAfter\":2}",
+                "sa.v1", "{\"cooling\":\"LINEAR\",\"step\":2,\"autoCalibrateT0\":true,\"calibrationSamples\":2,\"reheatingEnabled\":true}").entrySet()) {
+            var config = new OptimizationConfiguration(entry.getKey(), 42, 3, Optional.empty(), OptionalInt.empty(),
+                    this.config.weights(), "structural-seed.v1", entry.getValue());
+            var plan = service.plan(prepared, service.settings(prepared, entry.getKey(), config));
+            try (var manager = new DefaultRunManager(1, 1)) {
+                var handle = manager.submit(plan.optimizer(), plan::request, event -> { });
+                var result = handle.result().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+                var completed = plan.completed(result);
+                assertEquals(0, result.bestFitness().hardViolations());
+                assertTrue(result.evaluationCount() > 0);
+                var saved = service.save(completed);
+                assertEquals(config, new OptimizationConfigurationCodec().decode(saved.stored().snapshot().parametersJson()));
+                var reloaded = service.load(entry.getKey(), prepared.problem()).orElseThrow();
+                assertResult(result, reloaded.result()); assertEquals(Set.of(1L), reloaded.lockedRequestIds());
+            }
+        }
+    }
+    @Test void experimentRunnerExecutesRegistryFactoriesForLocalSearch() {
+        var request = ServiceFixtures.request(new RunControl());
+        var instance = new com.hospitalscheduler.experiments.ExperimentRunner.ExperimentInstance("registry", MONDAY,
+                request.problem(), request.initialSchedule(), request.lockedRequestIds(), null);
+        var registry = OptimizerRegistry.implemented();
+        var algorithms = List.of("hc.v1", "tabu.v1", "sa.v1").stream().map(id ->
+                new com.hospitalscheduler.experiments.ExperimentRunner.AlgorithmSpec(id, "defaults", day -> registry.create(id, day, "{}"))).toList();
+        var rows = new com.hospitalscheduler.experiments.ExperimentRunner().runMatrix(
+                List.of(instance), algorithms, List.of(42L), request.fitnessEvaluator(), new StoppingPolicy(3, Optional.empty(), OptionalInt.empty()));
+        assertEquals(3, rows.size());
+        for (var row : rows) { assertTrue(row.succeeded(), row.errorMessage()); assertTrue(row.evaluationCount() > 0); }
+    }
     private final AtomicInteger loads = new AtomicInteger(), mappings = new AtomicInteger();
     private final Schedules schedules = new Schedules();
     private final OptimizationConfiguration config = new OptimizationConfiguration("greedy.v1", 42, 100,
