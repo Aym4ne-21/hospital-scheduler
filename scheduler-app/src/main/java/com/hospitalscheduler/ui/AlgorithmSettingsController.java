@@ -3,10 +3,22 @@ package com.hospitalscheduler.ui;
 import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
 import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.OptimizationParameters;
+import com.hospitalscheduler.optimization.Optimizer;
 import com.hospitalscheduler.optimization.StoppingPolicy;
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
+import com.hospitalscheduler.optimization.genetic.GeneticConfig;
+import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
+import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
+import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingLocalImprover;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer;
 import com.hospitalscheduler.optimization.simulatedAnnealing.CoolingSchedule;
 import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
 import com.hospitalscheduler.optimization.simulatedAnnealing.LinearCooling;
+import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
+import com.hospitalscheduler.optimization.tabu.TabuSearchConfig;
+import com.hospitalscheduler.optimization.tabu.TabuSearchOptimizer;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
@@ -15,6 +27,7 @@ import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -110,10 +123,10 @@ public final class AlgorithmSettingsController {
                 "1. Glouton (Disponible)",
                 "2. Branch and Bound — Exact <= 15 (Disponible)",
                 "3. Recuit Simulé (Disponible)",
-                "4. Hill Climbing (En attente du module)",
-                "5. Recherche Tabou (En attente du module)",
-                "6. Algorithme Génétique (En attente du module)",
-                "7. Algorithme Mémétique (En attente du module)"
+                "4. Hill Climbing (Disponible)",
+                "5. Recherche Tabou (Disponible)",
+                "6. Algorithme Génétique (Disponible)",
+                "7. Algorithme Mémétique (Disponible)"
         );
         methodCombo.setValue("1. Glouton (Disponible)");
         methodCombo.setPrefWidth(390);
@@ -218,21 +231,24 @@ public final class AlgorithmSettingsController {
 
     // [NOTE] Crée les 7 panneaux de réglages spécifiques affichés dynamiquement selon la méthode choisie.
     private void setupSpecificMethodPanels() {
-        greedyParamsBox.setStyle("-fx-background-color: #F1F5F9; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #CBD5E1; -fx-border-radius: 8px;");
+        String panelStyle = "-fx-background-color: #F8FAFC; -fx-padding: 12px; -fx-background-radius: 6px; -fx-border-color: #E2E8F0; -fx-border-radius: 6px;";
+        String titleStyle = "-fx-font-weight: bold; -fx-text-fill: #334155;";
+
+        greedyParamsBox.setStyle(panelStyle);
         Label grTitle = new Label("Glouton : trie les demandes par urgence décroissante puis place chacune sur le premier créneau libre de 15 min.");
         grTitle.setWrapText(true);
-        grTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #334155;");
+        grTitle.setStyle(titleStyle);
         greedyParamsBox.getChildren().add(grTitle);
 
-        bbParamsBox.setStyle("-fx-background-color: #EFF6FF; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #BFDBFE; -fx-border-radius: 8px;");
+        bbParamsBox.setStyle(panelStyle);
         Label bbTitle = new Label("Branch and Bound (Exact) : recommandé pour les petites instances (<= 15 demandes) avec preuve d'optimalité ou d'infaisabilité.");
         bbTitle.setWrapText(true);
-        bbTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #1E40AF;");
+        bbTitle.setStyle(titleStyle);
         bbParamsBox.getChildren().add(bbTitle);
 
-        saParamsBox.setStyle("-fx-background-color: #F0FDF4; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #BBF7D0; -fx-border-radius: 8px;");
+        saParamsBox.setStyle(panelStyle);
         Label saTitle = new Label("Paramètres du Recuit Simulé :");
-        saTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #166534;");
+        saTitle.setStyle(titleStyle);
         saCoolingCombo.getItems().addAll("GEOMETRIC", "LINEAR");
         saCoolingCombo.setValue("GEOMETRIC");
         saT0Field.textProperty().addListener((o, a, b) -> updateJsonPreview());
@@ -252,18 +268,18 @@ public final class AlgorithmSettingsController {
         saGrid.add(saCoolingCombo, 1, 2);
         saParamsBox.getChildren().addAll(saTitle, saGrid, saAutoCalibrateCheck, saReheatingCheck);
 
-        hcParamsBox.setStyle("-fx-background-color: #EFF6FF; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #BFDBFE; -fx-border-radius: 8px;");
+        hcParamsBox.setStyle(panelStyle);
         Label hcTitle = new Label("Paramètres du Hill Climbing :");
-        hcTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #1E40AF;");
+        hcTitle.setStyle(titleStyle);
         hcVariantCombo.getItems().addAll("STEEPEST_DESCENT", "FIRST_IMPROVEMENT");
         hcVariantCombo.setValue("STEEPEST_DESCENT");
         hcVariantCombo.setOnAction(e -> updateJsonPreview());
         hcRestartsSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
         hcParamsBox.getChildren().addAll(hcTitle, new HBox(15, new Label("Variante :"), hcVariantCombo, new Label("Restarts :"), hcRestartsSpinner));
 
-        gaParamsBox.setStyle("-fx-background-color: #FAF5FF; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #E9D5FF; -fx-border-radius: 8px;");
+        gaParamsBox.setStyle(panelStyle);
         Label gaTitle = new Label("Paramètres de l'Algorithme Génétique :");
-        gaTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #6B21A8;");
+        gaTitle.setStyle(titleStyle);
         gaCrossoverCombo.getItems().addAll("ONE_POINT", "UNIFORM");
         gaCrossoverCombo.setValue("ONE_POINT");
         gaSelectionCombo.getItems().addAll("TOURNAMENT", "ROULETTE");
@@ -276,19 +292,19 @@ public final class AlgorithmSettingsController {
                 new HBox(15, new Label("Population :"), gaPopulationSpinner, new Label("Mutation :"), gaMutationRateField),
                 new HBox(15, new Label("Croisement :"), gaCrossoverCombo, new Label("Sélection :"), gaSelectionCombo));
 
-        tabuParamsBox.setStyle("-fx-background-color: #FFFBEB; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #FDE68A; -fx-border-radius: 8px;");
+        tabuParamsBox.setStyle(panelStyle);
         Label tabuTitle = new Label("Paramètres de la Recherche Tabou :");
-        tabuTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #92400E;");
+        tabuTitle.setStyle(titleStyle);
         tabuAspirationCheck.setSelected(true);
         tabuTenureSpinner.valueProperty().addListener((o, a, b) -> updateJsonPreview());
         tabuAspirationCheck.setOnAction(e -> updateJsonPreview());
         tabuDiversificationCheck.setOnAction(e -> updateJsonPreview());
         tabuParamsBox.getChildren().addAll(tabuTitle, new HBox(15, new Label("Tenure :"), tabuTenureSpinner, tabuAspirationCheck, tabuDiversificationCheck));
 
-        memeticParamsBox.setStyle("-fx-background-color: #FDF2F8; -fx-padding: 14px; -fx-background-radius: 8px; -fx-border-color: #FBCFE8; -fx-border-radius: 8px;");
+        memeticParamsBox.setStyle(panelStyle);
         Label memTitle = new Label("Algorithme Mémétique : hybridation Algorithme Génétique + recherche locale sur les meilleurs candidats.");
         memTitle.setWrapText(true);
-        memTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: #9D174D;");
+        memTitle.setStyle(titleStyle);
         memeticParamsBox.getChildren().add(memTitle);
 
         methodParamsStack.getChildren().addAll(greedyParamsBox, bbParamsBox, saParamsBox, hcParamsBox, gaParamsBox, tabuParamsBox, memeticParamsBox);
@@ -362,6 +378,111 @@ public final class AlgorithmSettingsController {
 
     public boolean isSaReheatingEnabled() {
         return saReheatingCheck.isSelected();
+    }
+
+    // [NOTE] Construit la configuration TabuSearchConfig à partir des champs UI.
+    public TabuSearchConfig buildTabuConfig() {
+        int tenure = tabuTenureSpinner.getValue() != null ? tabuTenureSpinner.getValue() : 15;
+        return new TabuSearchConfig(
+                Math.max(1, tenure),
+                tabuAspirationCheck.isSelected(),
+                tabuDiversificationCheck.isSelected(),
+                20);
+    }
+
+    // [NOTE] Construit la configuration GeneticConfig à partir des champs UI (population, mutation, croisement, sélection).
+    public GeneticConfig buildGeneticConfig() {
+        int pop = gaPopulationSpinner.getValue() != null ? gaPopulationSpinner.getValue() : 30;
+        double mut = parseDoubleOrDefault(gaMutationRateField.getText(), 0.2);
+        if (mut < 0.0 || mut > 1.0) mut = 0.2;
+        GeneticConfig.Selection sel = "ROULETTE".equals(gaSelectionCombo.getValue())
+                ? GeneticConfig.Selection.ROULETTE
+                : GeneticConfig.Selection.TOURNAMENT;
+        GeneticConfig.Crossover cross = "ONE_POINT".equals(gaCrossoverCombo.getValue())
+                ? GeneticConfig.Crossover.ONE_POINT
+                : GeneticConfig.Crossover.UNIFORM;
+        int elite = Math.min(2, Math.max(1, pop / 10));
+        return new GeneticConfig(
+                Math.max(4, pop),
+                GeneticConfig.Initialization.MIXED,
+                sel,
+                Math.min(3, Math.max(1, pop)),
+                cross,
+                0.8,
+                mut,
+                elite,
+                32,
+                16,
+                0.2,
+                20);
+    }
+
+    // [NOTE] Construit l'OptimizationConfiguration officiel exigé par DefaultOptimizationService (greedy.v1, bb.v1, ga.v1).
+    public OptimizationConfiguration buildOptimizationConfiguration(String algorithmId) {
+        OptimizationParameters params = buildOptimizationParameters();
+        int maxSeconds = maxTimeSecondsSpinner.getValue() != null ? maxTimeSecondsSpinner.getValue() : 30;
+        OptimizationConfiguration.Weights weights = new OptimizationConfiguration.Weights(
+                urgencyWeightSlider.getValue(),
+                idleGapsWeightSlider.getValue(),
+                balanceWeightSlider.getValue());
+        String engineJson = "{}";
+        if ("ga.v1".equals(algorithmId)) {
+            GeneticConfig gc = buildGeneticConfig();
+            engineJson = String.format(
+                    Locale.US,
+                    "{\"populationSize\":%d,\"initialization\":\"%s\",\"selection\":\"%s\",\"tournamentSize\":%d,"
+                    + "\"crossover\":\"%s\",\"crossoverProbability\":%.2f,\"mutationProbability\":%.4f,"
+                    + "\"eliteCount\":%d,\"repairAttempts\":%d,\"samplingAttempts\":%d,"
+                    + "\"localImprovementFraction\":%.2f,\"localEvaluationQuota\":%d}",
+                    gc.populationSize(), gc.initialization().name(), gc.selection().name(), gc.tournamentSize(),
+                    gc.crossover().name(), gc.crossoverProbability(), gc.mutationProbability(),
+                    gc.eliteCount(), gc.repairAttempts(), gc.samplingAttempts(),
+                    gc.localImprovementFraction(), gc.localEvaluationQuota());
+        }
+        return new OptimizationConfiguration(
+                algorithmId,
+                params.seed(),
+                params.maxIterations(),
+                Optional.of(Duration.ofSeconds(Math.max(1, maxSeconds))),
+                OptionalInt.empty(),
+                weights,
+                "structural-seed.v1",
+                engineJson);
+    }
+
+    // [NOTE] Instancie le moteur d'optimisation correspondant parmi les 7 algorithmes disponibles.
+    public Optimizer buildSelectedOptimizer(LocalDate monday) {
+        ScheduleSnapshot.Algorithm algMeta = buildAlgorithmMetadata();
+        String code = algMeta.code();
+        if ("greedy.v1".equals(code)) {
+            return new GreedyOptimizer(new GreedyScheduleConstructor(monday));
+        }
+        if ("bb.v1".equals(code)) {
+            return new BranchAndBoundOptimizer(monday);
+        }
+        if ("sa.v1".equals(code)) {
+            return new SimulatedAnnealingOptimizer(
+                    buildCoolingSchedule(),
+                    isSaAutoCalibrateEnabled(),
+                    isSaReheatingEnabled());
+        }
+        if ("hc.v1".equals(code)) {
+            HillClimbingOptimizer.SelectionStrategy strategy = "FIRST_IMPROVEMENT".equals(hcVariantCombo.getValue())
+                    ? HillClimbingOptimizer.SelectionStrategy.FIRST_IMPROVEMENT
+                    : HillClimbingOptimizer.SelectionStrategy.STEEPEST_DESCENT;
+            int restarts = hcRestartsSpinner.getValue() != null ? hcRestartsSpinner.getValue() : 5;
+            return new HillClimbingOptimizer(monday, strategy, Math.max(0, restarts));
+        }
+        if ("tabu.v1".equals(code)) {
+            return new TabuSearchOptimizer(monday, buildTabuConfig());
+        }
+        if ("ga.v1".equals(code)) {
+            return new GeneticOptimizer(monday, buildGeneticConfig());
+        }
+        if ("memetic.v1".equals(code)) {
+            return new GeneticOptimizer(monday, buildGeneticConfig(), new HillClimbingLocalImprover());
+        }
+        return new GreedyOptimizer(new GreedyScheduleConstructor(monday));
     }
 
     // [NOTE] Génère la chaîne JSON de configuration sauvegardée avec le planning candidat.

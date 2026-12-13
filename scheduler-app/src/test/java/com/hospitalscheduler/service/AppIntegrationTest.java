@@ -1,17 +1,22 @@
 package com.hospitalscheduler.service;
 
-import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
-
 import com.hospitalscheduler.model.Appointment;
 import com.hospitalscheduler.model.Doctor;
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.*;
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
+import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
+import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
+import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
 import com.hospitalscheduler.repository.ScheduleSnapshot;
 import com.hospitalscheduler.ui.AlgorithmSettingsController;
+import com.hospitalscheduler.ui.ExperimentLabController;
+import com.hospitalscheduler.ui.LiveRunController;
 import com.hospitalscheduler.ui.WeekCalendarCanvas;
 import org.junit.jupiter.api.Test;
 
@@ -23,11 +28,14 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -357,6 +365,259 @@ class AppIntegrationTest {
         assertFalse(AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100", "1.0", "0.05").isEmpty());
         assertFalse(AlgorithmSettingsController.validateParameters("42", "Algorithme Génétique", "100", "0.95", "1.5").isEmpty());
         assertEquals("", AlgorithmSettingsController.validateParameters("42", "Recuit Simulé", "100.0", "0.95", "0.05"));
+    }
+
+    // [NOTE] Vérifie Tâche 2 : CRUD complet (création, modification, rechargement, suppression) Départements, Médecins et Salles.
+    @Test
+    void task2CrudDepartmentsDoctorsAndRoomsWithReloadAndDelete() {
+        HospitalDataService service = new HospitalDataService();
+        int initialDepts = service.getDepartments().size();
+        int initialDocs = service.getDoctors().size();
+        int initialRooms = service.getRooms().size();
+
+        // 1. Département : création, modification, protection contre suppression si référencé
+        service.saveDepartment("DEP-DERMA", "Pôle Dermatologie");
+        assertEquals(initialDepts + 1, service.getDepartments().size());
+        service.saveDepartment("DEP-DERMA", "Pôle Dermatologie Avancée");
+        assertEquals(initialDepts + 1, service.getDepartments().size());
+
+        // 2. Médecin : création avec spécialités, horaires 9h-17h, pause 12h-13h et mercredi off (index 2)
+        service.saveDoctor(
+                "DOC-99", "Dr. Salma Test", "s.test@chu.ma", "DEP-DERMA",
+                List.of("CARDIOLOGIE", "PEDIATRIE"), 9, 17, 12, 13, List.of(2));
+        assertEquals(initialDocs + 1, service.getDoctors().size());
+
+        HospitalWeek.Doctor savedDoc = null;
+        for (HospitalWeek.Doctor d : service.getDoctors()) {
+            if ("DOC-99".equals(d.code())) { savedDoc = d; break; }
+        }
+        assertNotNull(savedDoc);
+        assertEquals(4, savedDoc.availability().size()); // 5 jours - 1 jour off
+        assertEquals(4, savedDoc.breaks().size());
+        assertEquals(1, savedDoc.absences().size());
+
+        // 3. Salle : création avec type et équipements
+        service.saveRoom(
+                "ROOM-999", "Salle 999 - Test", "DEP-DERMA", "EXAM",
+                List.of(new HospitalWeek.EquipmentQuantity("ECG", 1), new HospitalWeek.EquipmentQuantity("ECHO", 1)));
+        assertEquals(initialRooms + 1, service.getRooms().size());
+
+        // Protection : DEP-DERMA est référencé par DOC-99 et ROOM-999
+        assertThrows(IllegalArgumentException.class, () -> service.removeDepartment("DEP-DERMA"));
+
+        // 4. Sauvegarde + rechargement complet depuis le repository
+        service.saveCurrentWeekToRepository();
+        assertTrue(service.loadWeekFromRepository(
+                service.getCurrentWeek().hospital().code(), service.getCurrentWeek().startsOn()));
+        assertEquals(initialDocs + 1, service.getDoctors().size());
+        assertEquals(initialRooms + 1, service.getRooms().size());
+
+        // 5. Suppression propre dans l'ordre inverse des dépendances
+        service.removeDoctor("DOC-99");
+        service.removeRoom("ROOM-999");
+        service.removeDepartment("DEP-DERMA");
+        assertEquals(initialDocs, service.getDoctors().size());
+        assertEquals(initialRooms, service.getRooms().size());
+        assertEquals(initialDepts, service.getDepartments().size());
+    }
+
+    // [NOTE] Vérifie Tâche 2 : course parallèle de 2 moteurs via LocalRunManager, réception de RunEvent, Pause/Resume et comparaison.
+    @Test
+    void task2LocalRunManagerRunsTwoEnginesInParallelWithEventsAndComparison() throws Exception {
+        HospitalDataService service = new HospitalDataService();
+        OptimizationProblem problem = service.getCurrentProblem();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(problem, evaluator);
+        OptimizationParameters params = new OptimizationParameters(42L, 60);
+        StoppingPolicy policy = new StoppingPolicy(60, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
+
+        List<RunEvent> receivedEvents = Collections.synchronizedList(new ArrayList<>());
+
+        try (DefaultRunManager manager = new DefaultRunManager(2, 4)) {
+            SimulatedAnnealingOptimizer sa = new SimulatedAnnealingOptimizer(
+                    new GeometricCooling(50.0, 0.95, 0.05), false, false);
+            GeneticOptimizer ga = new GeneticOptimizer(service.getCurrentWeek().startsOn());
+
+            RunHandle saHandle = manager.submit(
+                    sa,
+                    control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
+                    receivedEvents::add);
+            RunHandle gaHandle = manager.submit(
+                    ga,
+                    control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
+                    receivedEvents::add);
+
+            // Exercice Pause / Resume coopératif sans blocage
+            saHandle.pause();
+            saHandle.resume();
+
+            OptimizationResult saResult = saHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            OptimizationResult gaResult = gaHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+            assertNotNull(saResult);
+            assertNotNull(gaResult);
+            assertEquals(0, saResult.bestFitness().hardViolations());
+            assertEquals(0, gaResult.bestFitness().hardViolations());
+            assertFalse(receivedEvents.isEmpty());
+
+            // Vérifie le score de tracé et le comparateur de meilleur résultat
+            double scoreHighViol = LiveRunController.computePlotScore(new FitnessBreakdown(2, 10.0));
+            double scoreZeroViol = LiveRunController.computePlotScore(new FitnessBreakdown(0, 500.0));
+            assertTrue(scoreZeroViol < scoreHighViol);
+
+            OptimizationResult winner = LiveRunController.pickBetterResult(gaResult, saResult);
+            assertNotNull(winner);
+        }
+    }
+
+    // [NOTE] Vérifie Tâche 3 : glisser-déposer un rendez-vous dans un conflit puis le remettre à sa place avec changement de score.
+    @Test
+    void task3DragIntoConflictAndMoveBackUpdatesScore() {
+        HospitalDataService service = new HospitalDataService();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(service.getCurrentProblem(), evaluator);
+        GreedyOptimizer greedy = new GreedyOptimizer(constructor);
+        OptimizationRequest req = new OptimizationRequest(
+                service.getCurrentProblem(),
+                new OptimizationParameters(42L, 50),
+                evaluator, initial, Set.of(),
+                new StoppingPolicy(50, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty()),
+                new RunControl());
+        service.setCurrentResult(greedy.optimize(req, p -> {}));
+
+        Appointment target = service.getCurrentSchedule().getAppointments().get(0);
+        long reqId = target.getRequest().getId();
+        LocalDateTime originalStart = target.getTimeSlot().getStart();
+
+        // Déplace sur la pause déjeuner du médecin (12:00) -> crée un conflit dur
+        LocalDateTime conflictStart = LocalDateTime.of(originalStart.toLocalDate(), LocalTime.of(12, 0));
+        HospitalDataService.MoveOutcome intoConflict = service.moveAppointment(reqId, conflictStart, evaluator);
+        assertTrue(intoConflict.moved());
+        assertEquals(0, intoConflict.before().hardViolations());
+        assertTrue(intoConflict.after().hardViolations() > 0);
+
+        // Remet à sa position d'origine -> revient à 0 violation dure
+        HospitalDataService.MoveOutcome backClean = service.moveAppointment(reqId, originalStart, evaluator);
+        assertTrue(backClean.moved());
+        assertTrue(backClean.before().hardViolations() > 0);
+        assertEquals(0, backClean.after().hardViolations());
+    }
+
+    // [NOTE] Vérifie Tâche 3 : verrouillage d'un rendez-vous préservé lors d'une absence médecin et d'une arrivée urgente.
+    @Test
+    void task3LockPreservedAcrossDoctorAbsenceAndUrgentArrivalRescheduling() {
+        HospitalDataService service = new HospitalDataService();
+        FitnessEvaluator evaluator = new DefaultFitnessEvaluator(5.0, 3.0, 2.0);
+        GreedyScheduleConstructor constructor = new GreedyScheduleConstructor(service.getCurrentWeek().startsOn());
+        Schedule initial = constructor.construct(service.getCurrentProblem(), evaluator);
+        GreedyOptimizer greedy = new GreedyOptimizer(constructor);
+        OptimizationParameters params = new OptimizationParameters(42L, 80);
+        StoppingPolicy policy = new StoppingPolicy(80, Optional.of(Duration.ofSeconds(10)), OptionalInt.empty());
+        OptimizationRequest req = new OptimizationRequest(
+                service.getCurrentProblem(), params, evaluator, initial, Set.of(), policy, new RunControl());
+        service.setCurrentResult(greedy.optimize(req, p -> {}));
+
+        // Verrouille le premier rendez-vous
+        Appointment lockedAppt = service.getCurrentSchedule().getAppointments().get(0);
+        long lockedReqId = lockedAppt.getRequest().getId();
+        assertTrue(service.toggleLock(lockedReqId));
+        assertTrue(service.isLocked(lockedReqId));
+
+        // Un rendez-vous verrouillé ne peut pas être déplacé par drag-and-drop
+        assertThrows(IllegalStateException.class,
+                () -> service.moveAppointment(lockedReqId, lockedAppt.getTimeSlot().getStart().plusMinutes(15), evaluator));
+
+        // 1. Replanification après absence d'un médecin (DOC-04, vendredi = index 4)
+        SimulatedAnnealingOptimizer sa = new SimulatedAnnealingOptimizer(new GeometricCooling(50.0, 0.95, 0.05), false, false);
+        HospitalDataService.RescheduleOutcome absenceOut =
+                service.rescheduleDoctorAbsence("DOC-04", 4, sa, params, evaluator, policy);
+        assertNotNull(absenceOut.result());
+        assertEquals(1, absenceOut.preservedLocks());
+        verifyLockedUnchanged(service.getCurrentSchedule(), lockedAppt);
+
+        // 2. Replanification après arrivée urgente
+        HospitalDataService.RescheduleOutcome urgentOut =
+                service.rescheduleUrgentArrival("Urgence Demo", "CARDIOLOGIE", 30, 0, sa, params, evaluator, policy);
+        assertNotNull(urgentOut.result());
+        assertEquals(7, service.getCurrentSchedule().getAppointments().size());
+        assertEquals(1, urgentOut.preservedLocks());
+        verifyLockedUnchanged(service.getCurrentSchedule(), lockedAppt);
+    }
+
+    private static void verifyLockedUnchanged(Schedule schedule, Appointment expected) {
+        Appointment actual = null;
+        for (Appointment a : schedule.getAppointments()) {
+            if (a.getRequest().getId() == expected.getRequest().getId()) {
+                actual = a;
+                break;
+            }
+        }
+        assertNotNull(actual);
+        assertEquals(expected.getDoctor().getId(), actual.getDoctor().getId());
+        assertEquals(expected.getRoom().getId(), actual.getRoom().getId());
+        assertEquals(expected.getTimeSlot().getStart(), actual.getTimeSlot().getStart());
+        assertEquals(expected.getTimeSlot().getEnd(), actual.getTimeSlot().getEnd());
+    }
+
+    // [NOTE] Vérifie Tâche 3 : export/import CSV du Labo et calcul statistique (meilleur, moyenne, écart-type, classement).
+    @Test
+    void task3ExperimentLabCsvRoundTripAndSummaryStatistics() throws IOException {
+        List<ExperimentLabController.ExperimentRow> rows = List.of(
+                new ExperimentLabController.ExperimentRow("Simulated Annealing", 1L, 500, 0, 100.0, 40L, "FEASIBLE"),
+                new ExperimentLabController.ExperimentRow("Simulated Annealing", 2L, 500, 0, 120.0, 50L, "FEASIBLE"),
+                new ExperimentLabController.ExperimentRow("Greedy", 1L, 1, 0, 180.0, 5L, "FEASIBLE")
+        );
+
+        Path tmpCsv = Files.createTempFile("hospital-lab-", ".csv");
+        try {
+            ExperimentLabController.exportRowsToCsv(tmpCsv, rows);
+            List<ExperimentLabController.ExperimentRow> imported = ExperimentLabController.importRowsFromCsv(tmpCsv);
+            assertEquals(3, imported.size());
+            assertEquals("Simulated Annealing", imported.get(0).algorithm());
+
+            List<ExperimentLabController.AlgorithmSummary> summaries =
+                    ExperimentLabController.summarizeByAlgorithm(imported);
+            assertEquals(2, summaries.size());
+            // Simulated Annealing a une meilleure moyenne (110 vs 180) donc classé 1er
+            assertEquals("Simulated Annealing", summaries.get(0).algorithm());
+            assertEquals(2, summaries.get(0).runCount());
+            assertEquals(100.0, summaries.get(0).bestSoftCost(), 1e-6);
+            assertEquals(110.0, summaries.get(0).meanSoftCost(), 1e-6);
+            assertTrue(summaries.get(0).stdDevSoftCost() > 14.0 && summaries.get(0).stdDevSoftCost() < 14.2);
+        } finally {
+            Files.deleteIfExists(tmpCsv);
+        }
+    }
+
+    // [NOTE] Vérifie l'intégration complète UI/Service avec DefaultOptimizationService, OptimizerRegistry et DefaultRunManager.
+    @Test
+    void backendIntegrationUsesDefaultOptimizationServiceAndOptimizerRegistryWithDefaultRunManager() throws Exception {
+        HospitalDataService service = new HospitalDataService();
+        assertTrue(service.isRegisteredEngine("greedy.v1"));
+        assertTrue(service.isRegisteredEngine("bb.v1"));
+        assertTrue(service.isRegisteredEngine("ga.v1"));
+
+        OptimizationService.PreparedSchedule prepared = service.prepareCurrentWeekForRun();
+        OptimizationConfiguration config = new OptimizationConfiguration(
+                "ga.v1",
+                42L,
+                25,
+                Optional.of(Duration.ofSeconds(10)),
+                OptionalInt.empty(),
+                new OptimizationConfiguration.Weights(5.0, 3.0, 2.0),
+                "structural-seed.v1");
+        OptimizationService.ExecutionPlan plan = service.planRegisteredRun(prepared, "SCH-GA-BACKEND", config);
+
+        List<RunEvent> events = Collections.synchronizedList(new ArrayList<>());
+        try (DefaultRunManager manager = new DefaultRunManager(2, 4)) {
+            RunHandle handle = manager.submit(plan.optimizer(), plan::request, events::add);
+            OptimizationResult result = handle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertNotNull(result);
+            assertEquals(0, result.bestFitness().hardViolations());
+            assertFalse(events.isEmpty());
+        }
     }
 
     // [NOTE] Helper local de test pour vérifier qu'un planning témoin généré n'a aucun conflit dur.

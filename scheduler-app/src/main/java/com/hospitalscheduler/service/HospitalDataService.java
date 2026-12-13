@@ -1,11 +1,22 @@
 package com.hospitalscheduler.service;
 
+import com.hospitalscheduler.model.Appointment;
 import com.hospitalscheduler.model.Schedule;
+import com.hospitalscheduler.model.TimeSlot;
+import com.hospitalscheduler.optimization.DefaultFitnessEvaluator;
 import com.hospitalscheduler.optimization.FitnessBreakdown;
+import com.hospitalscheduler.optimization.FitnessEvaluator;
+import com.hospitalscheduler.optimization.OptimizationParameters;
 import com.hospitalscheduler.optimization.OptimizationProblem;
+import com.hospitalscheduler.optimization.OptimizationRequest;
 import com.hospitalscheduler.optimization.OptimizationResult;
 import com.hospitalscheduler.optimization.OptimizationStatus;
+import com.hospitalscheduler.optimization.Optimizer;
+import com.hospitalscheduler.optimization.OptimizerRegistry;
+import com.hospitalscheduler.optimization.RunControl;
 import com.hospitalscheduler.optimization.StoppingPolicy;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
+import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
 import com.hospitalscheduler.persistence.HospitalRepositoryJdbc;
 import com.hospitalscheduler.persistence.ScheduleRepositoryJdbc;
 import com.hospitalscheduler.repository.HospitalRepository;
@@ -37,6 +48,8 @@ public final class HospitalDataService {
 
     private HospitalRepository hospitalRepository = inMemoryHospitalRepo;
     private ScheduleRepository scheduleRepository = inMemoryScheduleRepo;
+    private final OptimizerRegistry optimizerRegistry = OptimizerRegistry.implemented();
+    private DefaultOptimizationService optimizationService = createOptimizationService();
     private DatabaseConfig activeDbConfig = DatabaseConfig.fromEnvironment();
     private boolean postgresConnected = false;
 
@@ -94,6 +107,7 @@ public final class HospitalDataService {
         DatabaseConfig.testConnection(ds);
         this.hospitalRepository = new HospitalRepositoryJdbc(ds);
         this.scheduleRepository = new ScheduleRepositoryJdbc(ds);
+        this.optimizationService = createOptimizationService();
         this.activeDbConfig = config;
         this.postgresConnected = true;
         refreshSavedSchedules();
@@ -104,9 +118,62 @@ public final class HospitalDataService {
     public void switchToInMemoryMode() {
         this.hospitalRepository = inMemoryHospitalRepo;
         this.scheduleRepository = inMemoryScheduleRepo;
+        this.optimizationService = createOptimizationService();
         this.postgresConnected = false;
         refreshSavedSchedules();
         notifyStateChanged();
+    }
+
+    // [NOTE] Construit le DefaultOptimizationService officiel relié aux repositories actifs et à OptimizerRegistry.
+    private DefaultOptimizationService createOptimizationService() {
+        return new DefaultOptimizationService(
+                this.hospitalRepository,
+                this.scheduleRepository,
+                HospitalWeekMapper::toOptimizationProblem,
+                this.optimizerRegistry);
+    }
+
+    public OptimizerRegistry getOptimizerRegistry() {
+        return optimizerRegistry;
+    }
+
+    public DefaultOptimizationService getOptimizationService() {
+        return optimizationService;
+    }
+
+    // [NOTE] Vérifie si un algorithme est déjà enregistré dans OptimizerRegistry.implemented() (greedy.v1, bb.v1, ga.v1).
+    public boolean isRegisteredEngine(String algorithmId) {
+        if (algorithmId == null) return false;
+        for (ScheduleSnapshot.Algorithm alg : optimizerRegistry.algorithms()) {
+            if (algorithmId.equals(alg.code())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // [NOTE] Prépare la semaine active via DefaultOptimizationService.prepare(...) en garantissant sa présence en repository.
+    public OptimizationService.PreparedSchedule prepareCurrentWeekForRun() {
+        if (currentWeek == null) {
+            throw new IllegalStateException("Aucune semaine chargée à optimiser.");
+        }
+        if (hospitalRepository.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn()).isEmpty()) {
+            saveCurrentWeekToRepository();
+        }
+        return optimizationService.prepare(
+                currentWeek.hospital().code(),
+                currentWeek.startsOn(),
+                Optional.empty(),
+                lockedRequestIds);
+    }
+
+    // [NOTE] Construit un ExecutionPlan officiel via DefaultOptimizationService (settings + plan) pour tout moteur enregistré.
+    public OptimizationService.ExecutionPlan planRegisteredRun(
+            OptimizationService.PreparedSchedule prepared,
+            String scheduleCode,
+            OptimizationConfiguration config) {
+        OptimizationService.RunSettings settings = optimizationService.settings(prepared, scheduleCode, config);
+        return optimizationService.plan(prepared, settings);
     }
 
     // [NOTE] Charge une semaine complète depuis le repository actif (PostgreSQL ou Mémoire) pour un hôpital et un lundi.
@@ -499,6 +566,264 @@ public final class HospitalDataService {
         applyWeek(updated);
     }
 
+    // ==================== CRUD DÉPARTEMENTS, MÉDECINS, SALLES ====================
+
+    // [NOTE] Crée ou met à jour un département dans la semaine active puis recharge les IDs.
+    public void saveDepartment(String code, String name) {
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code du département est obligatoire.");
+        }
+        if (name == null || name.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom du département est obligatoire (au moins 2 caractères).");
+        }
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = name.trim();
+
+        List<Department> updatedDepts = new ArrayList<>();
+        boolean found = false;
+        for (Department d : currentWeek.departments()) {
+            if (d.code().equals(cleanCode)) {
+                updatedDepts.add(new Department(d.id(), cleanCode, cleanName));
+                found = true;
+            } else {
+                updatedDepts.add(d);
+            }
+        }
+        if (!found) {
+            updatedDepts.add(new Department(0, cleanCode, cleanName));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                updatedDepts, currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime un département s'il n'est plus référencé par aucune spécialité, médecin ou salle.
+    public void removeDepartment(String code) {
+        if (code == null || code.isBlank()) return;
+        for (Specialty s : currentWeek.specialties()) {
+            if (code.equals(s.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la spécialité " + s.code() + ".");
+            }
+        }
+        for (Doctor d : currentWeek.doctors()) {
+            if (code.equals(d.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par le médecin " + d.displayName() + ".");
+            }
+        }
+        for (Room r : currentWeek.rooms()) {
+            if (code.equals(r.departmentCode())) {
+                throw new IllegalArgumentException("Impossible de supprimer " + code + " : utilisé par la salle " + r.name() + ".");
+            }
+        }
+        List<Department> updatedDepts = new ArrayList<>(currentWeek.departments());
+        updatedDepts.removeIf(d -> d.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                updatedDepts, currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Crée ou met à jour un médecin (spécialités, horaires Lun-Ven, pause déjeuner et jours d'absence).
+    public void saveDoctor(
+            String code,
+            String displayName,
+            String email,
+            String departmentCode,
+            List<String> specialtyCodes,
+            int workStartHour,
+            int workEndHour,
+            Integer breakStartHour,
+            Integer breakEndHour,
+            List<Integer> daysOffIndices) {
+
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code du médecin est obligatoire (ex : DOC-05).");
+        }
+        if (displayName == null || displayName.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom du médecin est obligatoire.");
+        }
+        if (departmentCode == null || departmentCode.isBlank()) {
+            throw new IllegalArgumentException("Le département du médecin est obligatoire.");
+        }
+        if (specialtyCodes == null || specialtyCodes.isEmpty()) {
+            throw new IllegalArgumentException("Sélectionnez au moins une spécialité pour ce médecin.");
+        }
+        if (workStartHour < 0 || workEndHour > 24 || workStartHour >= workEndHour) {
+            throw new IllegalArgumentException("Horaires de travail invalides : l'heure de début doit précéder l'heure de fin.");
+        }
+        if (breakStartHour != null && breakEndHour != null
+                && (breakStartHour >= breakEndHour || breakStartHour < workStartHour || breakEndHour > workEndHour)) {
+            throw new IllegalArgumentException("La pause doit être comprise dans les horaires de travail.");
+        }
+
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = displayName.trim();
+        String cleanEmail = (email == null || email.isBlank())
+                ? cleanCode.toLowerCase() + "@chu.ma"
+                : email.trim();
+
+        Set<Integer> offSet = new HashSet<>();
+        if (daysOffIndices != null) {
+            offSet.addAll(daysOffIndices);
+        }
+
+        LocalDate monday = currentWeek.startsOn();
+        java.time.ZoneId zone = currentWeek.hospital().timeZone();
+        List<Window> availability = new ArrayList<>();
+        List<DoctorBreak> breaks = new ArrayList<>();
+        List<Absence> absences = new ArrayList<>();
+
+        for (int dayIdx = 0; dayIdx < 5; dayIdx++) {
+            Window dayWin = DemoInstanceFactory.windowOf(monday, dayIdx, workStartHour, 0, workEndHour, 0, zone);
+            if (offSet.contains(dayIdx)) {
+                absences.add(new Absence(dayWin, "Jour de repos / Absence"));
+            } else {
+                availability.add(dayWin);
+                if (breakStartHour != null && breakEndHour != null) {
+                    Window breakWin = DemoInstanceFactory.windowOf(monday, dayIdx, breakStartHour, 0, breakEndHour, 0, zone);
+                    breaks.add(new DoctorBreak(breakWin, "Pause"));
+                }
+            }
+        }
+
+        List<Doctor> updatedDoctors = new ArrayList<>();
+        boolean found = false;
+        for (Doctor d : currentWeek.doctors()) {
+            if (d.code().equals(cleanCode)) {
+                updatedDoctors.add(new Doctor(
+                        d.id(), cleanCode, departmentCode, cleanName, cleanEmail,
+                        new ArrayList<>(specialtyCodes), availability, absences, breaks));
+                found = true;
+            } else {
+                updatedDoctors.add(d);
+            }
+        }
+        if (!found) {
+            updatedDoctors.add(new Doctor(
+                    0, cleanCode, departmentCode, cleanName, cleanEmail,
+                    new ArrayList<>(specialtyCodes), availability, absences, breaks));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                updatedDoctors, currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime un médecin de la semaine active.
+    public void removeDoctor(String code) {
+        if (code == null || code.isBlank()) return;
+        List<Doctor> updatedDoctors = new ArrayList<>(currentWeek.doctors());
+        updatedDoctors.removeIf(d -> d.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                updatedDoctors, currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Crée ou met à jour une salle (département, type de salle et liste d'équipements) dans la semaine active.
+    public void saveRoom(
+            String code,
+            String name,
+            String departmentCode,
+            String roomTypeCode,
+            List<EquipmentQuantity> equipmentList) {
+
+        if (code == null || code.trim().isEmpty()) {
+            throw new IllegalArgumentException("Le code de la salle est obligatoire (ex : ROOM-202).");
+        }
+        if (name == null || name.trim().length() < 2) {
+            throw new IllegalArgumentException("Le nom de la salle est obligatoire.");
+        }
+        if (departmentCode == null || departmentCode.isBlank()) {
+            throw new IllegalArgumentException("Le département de la salle est obligatoire.");
+        }
+        if (roomTypeCode == null || roomTypeCode.isBlank()) {
+            throw new IllegalArgumentException("Le type de salle est obligatoire.");
+        }
+
+        String cleanCode = code.trim().toUpperCase();
+        String cleanName = name.trim();
+        List<EquipmentQuantity> safeEquip = (equipmentList != null) ? new ArrayList<>(equipmentList) : List.of();
+
+        List<Room> updatedRooms = new ArrayList<>();
+        boolean found = false;
+        for (Room r : currentWeek.rooms()) {
+            if (r.code().equals(cleanCode)) {
+                updatedRooms.add(new Room(r.id(), cleanCode, departmentCode, roomTypeCode, cleanName, safeEquip));
+                found = true;
+            } else {
+                updatedRooms.add(r);
+            }
+        }
+        if (!found) {
+            updatedRooms.add(new Room(0, cleanCode, departmentCode, roomTypeCode, cleanName, safeEquip));
+        }
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), updatedRooms,
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
+    // [NOTE] Supprime une salle de la semaine active.
+    public void removeRoom(String code) {
+        if (code == null || code.isBlank()) return;
+        List<Room> updatedRooms = new ArrayList<>(currentWeek.rooms());
+        updatedRooms.removeIf(r -> r.code().equals(code));
+
+        HospitalWeek updated = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                currentWeek.doctors(), currentWeek.roomTypes(),
+                currentWeek.equipment(), updatedRooms,
+                currentWeek.patients(), currentWeek.requests());
+
+        if (!postgresConnected) {
+            updated = saveAndReloadInMemory(updated);
+        }
+        applyWeek(updated);
+    }
+
     // [NOTE] Met à jour la semaine courante, recalcule l'OptimizationProblem Core, vide le planning précédent et notifie l'UI.
     private void applyWeek(HospitalWeek week) {
         this.currentWeek = week;
@@ -538,6 +863,259 @@ public final class HospitalDataService {
         this.currentSchedule = (result != null) ? result.bestSchedule() : new Schedule(List.of());
         this.currentFitness = (result != null) ? result.bestFitness() : null;
         notifyStateChanged();
+    }
+
+    // ==================== VERROUS, DRAG-AND-DROP & REPLANIFICATION (TÂCHE 3) ====================
+
+    public record MoveOutcome(FitnessBreakdown before, FitnessBreakdown after, boolean moved) { }
+
+    public record RescheduleOutcome(OptimizationResult result, int changedBookings, int preservedLocks) { }
+
+    // [NOTE] Indique si une demande est actuellement verrouillée sur son créneau.
+    public boolean isLocked(long requestId) {
+        return lockedRequestIds.contains(requestId);
+    }
+
+    // [NOTE] Verrouille ou déverrouille un rendez-vous (les rendez-vous verrouillés ne bougent pas lors d'une replanification).
+    public boolean toggleLock(long requestId) {
+        boolean nowLocked;
+        if (lockedRequestIds.contains(requestId)) {
+            lockedRequestIds.remove(requestId);
+            nowLocked = false;
+        } else {
+            lockedRequestIds.add(requestId);
+            nowLocked = true;
+        }
+        notifyStateChanged();
+        return nowLocked;
+    }
+
+    // [NOTE] Déplace un rendez-vous sur un nouveau créneau (glisser-déposer) et retourne le score avant/après.
+    public MoveOutcome moveAppointment(long requestId, LocalDateTime newStart, FitnessEvaluator evaluator) {
+        Objects.requireNonNull(newStart, "newStart");
+        if (lockedRequestIds.contains(requestId)) {
+            throw new IllegalStateException("Ce rendez-vous est verrouillé : déverrouillez-le avant de le déplacer.");
+        }
+        if (currentProblem == null || currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
+            throw new IllegalStateException("Aucun planning actif à modifier.");
+        }
+        FitnessEvaluator eval = (evaluator != null) ? evaluator : new DefaultFitnessEvaluator();
+        FitnessBreakdown before = eval.evaluate(currentProblem, currentSchedule);
+
+        List<Appointment> updatedList = new ArrayList<>();
+        boolean found = false;
+        for (Appointment appt : currentSchedule.getAppointments()) {
+            if (appt.getRequest().getId() == requestId) {
+                LocalDateTime newEnd = newStart.plusMinutes(appt.getRequest().getDurationMinutes());
+                TimeSlot newSlot = new TimeSlot(newStart, newEnd);
+                updatedList.add(new Appointment(appt.getRequest(), appt.getDoctor(), appt.getRoom(), newSlot));
+                found = true;
+            } else {
+                updatedList.add(appt);
+            }
+        }
+        if (!found) {
+            return new MoveOutcome(before, before, false);
+        }
+
+        Schedule updatedSchedule = new Schedule(updatedList);
+        FitnessBreakdown after = eval.evaluate(currentProblem, updatedSchedule);
+
+        List<FitnessBreakdown> updatedHistory = new ArrayList<>();
+        if (currentResult != null) {
+            updatedHistory.addAll(currentResult.history());
+        }
+        updatedHistory.add(after);
+        OptimizationStatus status = (after.hardViolations() == 0)
+                ? OptimizationStatus.FEASIBLE
+                : OptimizationStatus.NO_FEASIBLE_SOLUTION_FOUND;
+
+        this.currentSchedule = updatedSchedule;
+        this.currentFitness = after;
+        this.currentResult = new OptimizationResult(
+                updatedSchedule, after, updatedHistory,
+                status, StoppingPolicy.StopReason.COMPLETED,
+                0, 1L, Duration.ZERO, Duration.ZERO);
+        notifyStateChanged();
+        return new MoveOutcome(before, after, true);
+    }
+
+    // [NOTE] Simule l'absence d'un médecin sur un jour et replanifie à partir du planning actuel en préservant les verrous.
+    public RescheduleOutcome rescheduleDoctorAbsence(
+            String doctorCode,
+            int dayIndex,
+            Optimizer optimizer,
+            OptimizationParameters params,
+            FitnessEvaluator evaluator,
+            StoppingPolicy policy) {
+
+        Objects.requireNonNull(doctorCode, "doctorCode");
+        Objects.requireNonNull(optimizer, "optimizer");
+        if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
+            throw new IllegalStateException("Générez d'abord un planning avant de simuler une absence médecin.");
+        }
+        if (dayIndex < 0 || dayIndex > 4) {
+            throw new IllegalArgumentException("Le jour d'absence doit être compris entre 0 (Lundi) et 4 (Vendredi).");
+        }
+
+        // Sauvegarde du planning précédent avant modification de la semaine
+        Schedule previousSchedule = currentSchedule;
+        Set<Long> locksSnapshot = new HashSet<>(lockedRequestIds);
+
+        LocalDate monday = currentWeek.startsOn();
+        java.time.ZoneId zone = currentWeek.hospital().timeZone();
+        LocalDate absentDate = monday.plusDays(dayIndex);
+        Window absenceWin = DemoInstanceFactory.windowOf(monday, dayIndex, 8, 0, 18, 0, zone);
+
+        List<Doctor> updatedDoctors = new ArrayList<>();
+        boolean doctorFound = false;
+        for (Doctor d : currentWeek.doctors()) {
+            if (d.code().equals(doctorCode)) {
+                doctorFound = true;
+                List<Window> remainingAvail = new ArrayList<>();
+                for (Window w : d.availability()) {
+                    LocalDate wDate = LocalDateTime.ofInstant(w.startsAt(), zone).toLocalDate();
+                    if (!wDate.equals(absentDate)) {
+                        remainingAvail.add(w);
+                    }
+                }
+                List<Absence> newAbsences = new ArrayList<>(d.absences());
+                newAbsences.add(new Absence(absenceWin, "Absence imprévue"));
+                updatedDoctors.add(new Doctor(
+                        d.id(), d.code(), d.departmentCode(), d.displayName(), d.email(),
+                        d.specialtyCodes(), remainingAvail, newAbsences, d.breaks()));
+            } else {
+                updatedDoctors.add(d);
+            }
+        }
+        if (!doctorFound) {
+            throw new IllegalArgumentException("Médecin introuvable : " + doctorCode);
+        }
+
+        HospitalWeek updatedWeek = new HospitalWeek(
+                currentWeek.hospital(), currentWeek.startsOn(),
+                currentWeek.departments(), currentWeek.specialties(),
+                updatedDoctors, currentWeek.roomTypes(),
+                currentWeek.equipment(), currentWeek.rooms(),
+                currentWeek.patients(), currentWeek.requests());
+        if (!postgresConnected) {
+            updatedWeek = saveAndReloadInMemory(updatedWeek);
+        }
+        applyWeek(updatedWeek);
+
+        Schedule warmStart = mapScheduleToCurrentProblem(previousSchedule, evaluator);
+        lockedRequestIds.clear();
+        lockedRequestIds.addAll(locksSnapshot);
+
+        OptimizationRequest req = new OptimizationRequest(
+                currentProblem, params, evaluator, warmStart, lockedRequestIds, policy, new RunControl());
+        OptimizationResult result = optimizer.optimize(req, p -> {});
+        setCurrentResult(result);
+
+        int changed = countChangedBookings(previousSchedule, result.bestSchedule());
+        return new RescheduleOutcome(result, changed, lockedRequestIds.size());
+    }
+
+    // [NOTE] Ajoute une arrivée urgente et replanifie à partir du planning actuel tout en préservant les rendez-vous verrouillés.
+    public RescheduleOutcome rescheduleUrgentArrival(
+            String patientName,
+            String specialtyCode,
+            int durationMinutes,
+            int dayIndex,
+            Optimizer optimizer,
+            OptimizationParameters params,
+            FitnessEvaluator evaluator,
+            StoppingPolicy policy) {
+
+        Objects.requireNonNull(optimizer, "optimizer");
+        if (currentSchedule == null || currentSchedule.getAppointments().isEmpty()) {
+            throw new IllegalStateException("Générez d'abord un planning avant d'ajouter une arrivée urgente.");
+        }
+        if (dayIndex < 0 || dayIndex > 4) {
+            throw new IllegalArgumentException("Le jour de l'urgence doit être compris entre 0 (Lundi) et 4 (Vendredi).");
+        }
+
+        Schedule previousSchedule = currentSchedule;
+        Set<Long> locksSnapshot = new HashSet<>(lockedRequestIds);
+
+        Window urgentWindow = DemoInstanceFactory.windowOf(
+                currentWeek.startsOn(), dayIndex, 8, 0, 18, 0, currentWeek.hospital().timeZone());
+        addRequestWithPatient(patientName, "", specialtyCode, null, durationMinutes, Urgency.URGENT, urgentWindow, null);
+
+        Schedule warmStart = mapScheduleToCurrentProblem(previousSchedule, evaluator);
+        lockedRequestIds.clear();
+        lockedRequestIds.addAll(locksSnapshot);
+
+        OptimizationRequest req = new OptimizationRequest(
+                currentProblem, params, evaluator, warmStart, lockedRequestIds, policy, new RunControl());
+        OptimizationResult result = optimizer.optimize(req, p -> {});
+        setCurrentResult(result);
+
+        int changed = countChangedBookings(previousSchedule, result.bestSchedule());
+        return new RescheduleOutcome(result, changed, lockedRequestIds.size());
+    }
+
+    // [NOTE] Reconstruit un planning de départ aligné sur currentProblem en conservant les anciens rendez-vous + en plaçant les nouveaux.
+    private Schedule mapScheduleToCurrentProblem(Schedule previous, FitnessEvaluator evaluator) {
+        Map<Long, Appointment> prevByReqId = new HashMap<>();
+        for (Appointment a : previous.getAppointments()) {
+            prevByReqId.put(a.getRequest().getId(), a);
+        }
+        Map<Long, com.hospitalscheduler.model.Doctor> docById = new HashMap<>();
+        for (com.hospitalscheduler.model.Doctor d : currentProblem.getDoctors()) {
+            docById.put(d.getId(), d);
+        }
+        Map<Long, com.hospitalscheduler.model.Room> roomById = new HashMap<>();
+        for (com.hospitalscheduler.model.Room r : currentProblem.getRooms()) {
+            roomById.put(r.getId(), r);
+        }
+
+        // Utilise GreedyScheduleConstructor comme solution de secours pour toute nouvelle demande
+        GreedyScheduleConstructor greedy = new GreedyScheduleConstructor(currentWeek.startsOn());
+        Schedule fallback = greedy.construct(currentProblem, evaluator);
+        Map<Long, Appointment> fallbackByReqId = new HashMap<>();
+        for (Appointment a : fallback.getAppointments()) {
+            fallbackByReqId.put(a.getRequest().getId(), a);
+        }
+
+        List<Appointment> merged = new ArrayList<>();
+        for (com.hospitalscheduler.model.AppointmentRequest req : currentProblem.getRequests()) {
+            Appointment old = prevByReqId.get(req.getId());
+            if (old != null) {
+                com.hospitalscheduler.model.Doctor newDoc = docById.get(old.getDoctor().getId());
+                com.hospitalscheduler.model.Room newRoom = roomById.get(old.getRoom().getId());
+                if (newDoc != null && newRoom != null) {
+                    merged.add(new Appointment(req, newDoc, newRoom, old.getTimeSlot()));
+                    continue;
+                }
+            }
+            Appointment fb = fallbackByReqId.get(req.getId());
+            if (fb != null) {
+                merged.add(fb);
+            }
+        }
+        return new Schedule(merged);
+    }
+
+    // [NOTE] Compte combien de rendez-vous existants ont changé de médecin, de salle ou d'horaire après replanification.
+    private static int countChangedBookings(Schedule before, Schedule after) {
+        Map<Long, Appointment> beforeMap = new HashMap<>();
+        for (Appointment a : before.getAppointments()) {
+            beforeMap.put(a.getRequest().getId(), a);
+        }
+        int changed = 0;
+        for (Appointment a : after.getAppointments()) {
+            Appointment old = beforeMap.get(a.getRequest().getId());
+            if (old == null) {
+                changed++;
+            } else if (a.getDoctor().getId() != old.getDoctor().getId()
+                    || a.getRoom().getId() != old.getRoom().getId()
+                    || !a.getTimeSlot().getStart().equals(old.getTimeSlot().getStart())
+                    || !a.getTimeSlot().getEnd().equals(old.getTimeSlot().getEnd())) {
+                changed++;
+            }
+        }
+        return changed;
     }
 
     public List<Department> getDepartments() { return Collections.unmodifiableList(departments); }

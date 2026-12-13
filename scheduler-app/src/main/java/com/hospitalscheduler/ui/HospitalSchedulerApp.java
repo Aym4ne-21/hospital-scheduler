@@ -14,10 +14,14 @@ import javafx.stage.Stage;
  */
 public final class HospitalSchedulerApp extends Application {
 
+    private DashboardController dashboardController;
+
     // [NOTE] Charge Dashboard.fxml, applique hospital-theme.css et ouvre l'application en plein écran.
     @Override
     public void start(Stage primaryStage) throws Exception {
-        Parent root = FXMLLoader.load(getClass().getResource("Dashboard.fxml"));
+        FXMLLoader loader = new FXMLLoader(getClass().getResource("Dashboard.fxml"));
+        Parent root = loader.load();
+        this.dashboardController = loader.getController();
         Rectangle2D screenBounds = Screen.getPrimary().getVisualBounds();
         Scene scene = new Scene(root, screenBounds.getWidth(), screenBounds.getHeight());
         UiIcons.applyTheme(scene);
@@ -33,6 +37,13 @@ public final class HospitalSchedulerApp extends Application {
         primaryStage.setHeight(screenBounds.getHeight());
         primaryStage.setMaximized(true);
         primaryStage.show();
+    }
+
+    @Override
+    public void stop() {
+        if (dashboardController != null) {
+            dashboardController.shutdown();
+        }
     }
 
     public static void main(String[] args) {

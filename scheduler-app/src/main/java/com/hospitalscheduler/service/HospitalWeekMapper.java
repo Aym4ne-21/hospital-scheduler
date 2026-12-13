@@ -9,7 +9,9 @@ import com.hospitalscheduler.repository.ScheduleSnapshot;
 
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -77,7 +79,20 @@ public final class HospitalWeekMapper {
     public static OptimizationProblem toOptimizationProblem(HospitalWeek week) {
         Objects.requireNonNull(week);
         HospitalWeek normalized = ensurePositiveIdsForPreview(week);
-        return CORE_MAPPER.toProblem(normalized);
+        Map<String, String> multiSpecialties = new HashMap<>();
+        for (HospitalWeek.Doctor d : normalized.doctors()) {
+            if (d.specialtyCodes().size() > 1) {
+                multiSpecialties.put(d.code(), d.specialtyCodes().get(0));
+            }
+        }
+        if (multiSpecialties.isEmpty()) {
+            return CORE_MAPPER.toProblem(normalized);
+        }
+        Map<HospitalWeek.Urgency, Integer> urgencyValues = Map.of(
+                HospitalWeek.Urgency.ROUTINE, 1,
+                HospitalWeek.Urgency.PRIORITY, 2,
+                HospitalWeek.Urgency.URGENT, 3);
+        return new CoreModelMapper(urgencyValues, multiSpecialties).toProblem(normalized);
     }
 
     // [NOTE] Donne temporairement des IDs positifs aux entités id=0 non encore enregistrées en base.

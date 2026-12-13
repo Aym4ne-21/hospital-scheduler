@@ -20,7 +20,9 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * J1-YO & J2-YO — Youness : DataManagementController.
@@ -37,13 +39,14 @@ public final class DataManagementController {
     private final VBox rootNode = new VBox(14);
     private final HospitalDataService dataService;
 
-    // 4 Tables métier
+    // 5 Tables métier
     private final TableView<Request> requestTable = new TableView<>();
+    private final TableView<Department> departmentTable = new TableView<>();
     private final TableView<Doctor> doctorTable = new TableView<>();
     private final TableView<Room> roomTable = new TableView<>();
     private final TableView<Patient> patientTable = new TableView<>();
 
-    // Formulaire Création / Modification
+    // Formulaire Création / Modification — Demandes & Patients
     private final Label formTitleLabel = new Label("Ajouter une Demande de Consultation");
     private final TextField patientNameField = new TextField();
     private final TextField patientEmailField = new TextField();
@@ -59,6 +62,35 @@ public final class DataManagementController {
     private final Label formErrorLabel = new Label();
 
     private String editingRequestCode = null;
+
+    // Formulaire Départements
+    private final TextField deptCodeField = new TextField();
+    private final TextField deptNameField = new TextField();
+    private final Label deptMsgLabel = new Label();
+
+    // Formulaire Médecins (spécialités, horaires, pauses, jours off)
+    private final TextField docCodeField = new TextField();
+    private final TextField docNameField = new TextField();
+    private final TextField docEmailField = new TextField();
+    private final ComboBox<String> docDeptCombo = new ComboBox<>();
+    private final FlowPane docSpecialtiesBox = new FlowPane(10, 6);
+    private final Map<String, CheckBox> docSpecialtyChecks = new LinkedHashMap<>();
+    private final Spinner<Integer> docStartHourSpinner = new Spinner<>(6, 20, 8);
+    private final Spinner<Integer> docEndHourSpinner = new Spinner<>(7, 22, 18);
+    private final CheckBox docHasBreakCheck = new CheckBox("Pause déjeuner");
+    private final Spinner<Integer> docBreakStartSpinner = new Spinner<>(10, 16, 12);
+    private final Spinner<Integer> docBreakEndSpinner = new Spinner<>(11, 17, 13);
+    private final List<CheckBox> docDayOffChecks = new ArrayList<>();
+    private final Label docMsgLabel = new Label();
+
+    // Formulaire Salles (type & équipements)
+    private final TextField roomCodeField = new TextField();
+    private final TextField roomNameField = new TextField();
+    private final ComboBox<String> roomDeptCombo = new ComboBox<>();
+    private final ComboBox<String> roomTypeCombo = new ComboBox<>();
+    private final FlowPane roomEquipBox = new FlowPane(10, 6);
+    private final Map<String, CheckBox> roomEquipChecks = new LinkedHashMap<>();
+    private final Label roomMsgLabel = new Label();
 
     // Générateur & Traçabilité + Import/Export JSON
     private final Spinner<Integer> genSizeSpinner = new Spinner<>(0, 150, 15);
@@ -101,21 +133,35 @@ public final class DataManagementController {
         tabs.setPrefHeight(285);
 
         setupRequestTable();
+        setupDepartmentTable();
         setupDoctorTable();
         setupRoomTable();
         setupPatientTable();
 
         tabs.getTabs().addAll(
                 new Tab("Demandes", requestTable),
+                new Tab("Départements", departmentTable),
                 new Tab("Médecins", doctorTable),
                 new Tab("Salles", roomTable),
                 new Tab("Patients", patientTable)
         );
         tablesCard.getChildren().add(tabs);
 
-        VBox formCard = buildRequestFormCard();
+        VBox editorCard = new VBox(10);
+        editorCard.getStyleClass().add("card");
+        editorCard.setPadding(new Insets(16, 18, 18, 18));
 
-        rootNode.getChildren().addAll(headerBox, generatorCard, tablesCard, formCard);
+        TabPane editorTabs = new TabPane();
+        editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        editorTabs.getTabs().addAll(
+                new Tab("Demande & Patient", buildRequestFormCard()),
+                new Tab("Département", buildDepartmentFormCard()),
+                new Tab("Médecin", buildDoctorFormCard()),
+                new Tab("Salle", buildRoomFormCard())
+        );
+        editorCard.getChildren().add(editorTabs);
+
+        rootNode.getChildren().addAll(headerBox, generatorCard, tablesCard, editorCard);
     }
 
     // [NOTE] Construit la carte du générateur d'instances (taille, graine, profil), démo et boutons Export/Import JSON.
@@ -162,7 +208,7 @@ public final class DataManagementController {
         );
 
         generatorTraceLabel.setWrapText(true);
-        generatorTraceLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 6 12; -fx-background-radius: 8px; -fx-font-weight: bold;");
+        generatorTraceLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #334155; -fx-background-color: #F8FAFC; -fx-border-color: #E2E8F0; -fx-border-radius: 5px; -fx-padding: 6 10; -fx-background-radius: 5px;");
         card.getChildren().addAll(genTitle, row, generatorTraceLabel);
         return card;
     }
@@ -252,6 +298,162 @@ public final class DataManagementController {
         return card;
     }
 
+    // [NOTE] Construit le formulaire CRUD pour créer, modifier ou supprimer un département.
+    private VBox buildDepartmentFormCard() {
+        VBox box = new VBox(12);
+        box.setPadding(new Insets(16, 10, 10, 10));
+
+        Label title = new Label("Créer ou Modifier un Département");
+        title.getStyleClass().add("card-title");
+
+        deptCodeField.setPromptText("Ex : DEP-DERMA");
+        deptNameField.setPromptText("Ex : Pôle Dermatologie");
+
+        VBox fields = new VBox(10);
+        fields.setMaxWidth(520);
+        fields.getChildren().addAll(
+                createLabeledField("Code du département *", deptCodeField),
+                createLabeledField("Nom du département *", deptNameField)
+        );
+
+        Button saveBtn = new Button("Enregistrer Département");
+        saveBtn.getStyleClass().add("btn-success");
+        saveBtn.setOnAction(e -> handleSaveDepartment());
+
+        Button editBtn = new Button("Charger Sélection");
+        editBtn.getStyleClass().add("btn-amber");
+        editBtn.setOnAction(e -> handleLoadDepartmentForEdit());
+
+        Button deleteBtn = new Button("Supprimer Sélection");
+        deleteBtn.getStyleClass().add("btn-danger");
+        deleteBtn.setOnAction(e -> handleDeleteDepartment());
+
+        FlowPane actions = new FlowPane(10, 8, saveBtn, editBtn, deleteBtn);
+        deptMsgLabel.setWrapText(true);
+        deptMsgLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 12px;");
+
+        box.getChildren().addAll(title, fields, actions, deptMsgLabel);
+        return box;
+    }
+
+    // [NOTE] Construit le formulaire CRUD pour créer ou modifier un médecin (spécialités, horaires, pause, jours off).
+    private VBox buildDoctorFormCard() {
+        VBox box = new VBox(12);
+        box.setPadding(new Insets(16, 10, 10, 10));
+
+        Label title = new Label("Créer ou Modifier un Médecin");
+        title.getStyleClass().add("card-title");
+
+        docCodeField.setPromptText("Ex : DOC-05");
+        docNameField.setPromptText("Ex : Dr. Nadia Bennani");
+        docEmailField.setPromptText("Ex : n.bennani@chu.ma (optionnel)");
+
+        docStartHourSpinner.setPrefWidth(82);
+        docEndHourSpinner.setPrefWidth(82);
+        docBreakStartSpinner.setPrefWidth(82);
+        docBreakEndSpinner.setPrefWidth(82);
+        docHasBreakCheck.setSelected(true);
+
+        HBox hoursRow = new HBox(10,
+                new Label("Début (h) :"), docStartHourSpinner,
+                new Label("Fin (h) :"), docEndHourSpinner);
+        hoursRow.setAlignment(Pos.CENTER_LEFT);
+
+        HBox breakRow = new HBox(10,
+                docHasBreakCheck,
+                new Label("De (h) :"), docBreakStartSpinner,
+                new Label("À (h) :"), docBreakEndSpinner);
+        breakRow.setAlignment(Pos.CENTER_LEFT);
+
+        FlowPane daysOffPane = new FlowPane(12, 6);
+        docDayOffChecks.clear();
+        String[] days = {"Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"};
+        for (int i = 0; i < days.length; i++) {
+            CheckBox cb = new CheckBox(days[i]);
+            docDayOffChecks.add(cb);
+            daysOffPane.getChildren().add(cb);
+        }
+
+        VBox fields = new VBox(10);
+        fields.setMaxWidth(600);
+        fields.getChildren().addAll(
+                createLabeledField("Code médecin *", docCodeField),
+                createLabeledField("Nom complet *", docNameField),
+                createLabeledField("Email (optionnel)", docEmailField),
+                createLabeledField("Département *", docDeptCombo),
+                new VBox(5, createSectionLabel("Spécialités *"), docSpecialtiesBox),
+                new VBox(5, createSectionLabel("Horaires de travail (Lun–Ven)"), hoursRow),
+                new VBox(5, createSectionLabel("Pause quotidienne"), breakRow),
+                new VBox(5, createSectionLabel("Jours d'absence / repos (cocher les jours off)"), daysOffPane)
+        );
+
+        Button saveBtn = new Button("Enregistrer Médecin");
+        saveBtn.getStyleClass().add("btn-success");
+        saveBtn.setOnAction(e -> handleSaveDoctor());
+
+        Button editBtn = new Button("Charger Sélection");
+        editBtn.getStyleClass().add("btn-amber");
+        editBtn.setOnAction(e -> handleLoadDoctorForEdit());
+
+        Button deleteBtn = new Button("Supprimer Sélection");
+        deleteBtn.getStyleClass().add("btn-danger");
+        deleteBtn.setOnAction(e -> handleDeleteDoctor());
+
+        FlowPane actions = new FlowPane(10, 8, saveBtn, editBtn, deleteBtn);
+        docMsgLabel.setWrapText(true);
+        docMsgLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 12px;");
+
+        box.getChildren().addAll(title, fields, actions, docMsgLabel);
+        return box;
+    }
+
+    // [NOTE] Construit le formulaire CRUD pour créer ou modifier une salle (département, type, équipements).
+    private VBox buildRoomFormCard() {
+        VBox box = new VBox(12);
+        box.setPadding(new Insets(16, 10, 10, 10));
+
+        Label title = new Label("Créer ou Modifier une Salle");
+        title.getStyleClass().add("card-title");
+
+        roomCodeField.setPromptText("Ex : ROOM-202");
+        roomNameField.setPromptText("Ex : Salle 202 - Consultation");
+
+        VBox fields = new VBox(10);
+        fields.setMaxWidth(560);
+        fields.getChildren().addAll(
+                createLabeledField("Code salle *", roomCodeField),
+                createLabeledField("Nom de la salle *", roomNameField),
+                createLabeledField("Département *", roomDeptCombo),
+                createLabeledField("Type de salle *", roomTypeCombo),
+                new VBox(5, createSectionLabel("Équipements disponibles"), roomEquipBox)
+        );
+
+        Button saveBtn = new Button("Enregistrer Salle");
+        saveBtn.getStyleClass().add("btn-success");
+        saveBtn.setOnAction(e -> handleSaveRoom());
+
+        Button editBtn = new Button("Charger Sélection");
+        editBtn.getStyleClass().add("btn-amber");
+        editBtn.setOnAction(e -> handleLoadRoomForEdit());
+
+        Button deleteBtn = new Button("Supprimer Sélection");
+        deleteBtn.getStyleClass().add("btn-danger");
+        deleteBtn.setOnAction(e -> handleDeleteRoom());
+
+        FlowPane actions = new FlowPane(10, 8, saveBtn, editBtn, deleteBtn);
+        roomMsgLabel.setWrapText(true);
+        roomMsgLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 12px;");
+
+        box.getChildren().addAll(title, fields, actions, roomMsgLabel);
+        return box;
+    }
+
+    private Label createSectionLabel(String text) {
+        Label lbl = new Label(text);
+        lbl.getStyleClass().add("section-label");
+        return lbl;
+    }
+
     // [NOTE] Crée un bloc vertical contenant le nom du champ juste au-dessus de la case de saisie.
     private VBox createLabeledField(String labelText, Control inputControl) {
         Label lbl = new Label(labelText);
@@ -336,6 +538,19 @@ public final class DataManagementController {
         winCol.setPrefWidth(210);
 
         requestTable.getColumns().addAll(codeCol, patCol, specCol, durCol, urgCol, statusCol, eqCol, winCol);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void setupDepartmentTable() {
+        TableColumn<Department, String> codeCol = new TableColumn<>("Code (ID)");
+        codeCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().code() + " (#" + d.getValue().id() + ")"));
+        codeCol.setPrefWidth(160);
+
+        TableColumn<Department, String> nameCol = new TableColumn<>("Nom du Département");
+        nameCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().name()));
+        nameCol.setPrefWidth(320);
+
+        departmentTable.getColumns().addAll(codeCol, nameCol);
     }
 
     @SuppressWarnings("unchecked")
@@ -456,6 +671,7 @@ public final class DataManagementController {
         if (week == null) return;
 
         requestTable.getItems().setAll(dataService.getRequests());
+        departmentTable.getItems().setAll(dataService.getDepartments());
         doctorTable.getItems().setAll(dataService.getDoctors());
         roomTable.getItems().setAll(dataService.getRooms());
         patientTable.getItems().setAll(dataService.getPatients());
@@ -492,6 +708,58 @@ public final class DataManagementController {
             equipmentCombo.getItems().add(eq.code());
         }
         equipmentCombo.setValue(prevEq != null && equipmentCombo.getItems().contains(prevEq) ? prevEq : "(Aucun)");
+
+        // Synchronise les listes déroulantes et cases à cocher des formulaires Médecin / Salle
+        List<String> deptCodes = new ArrayList<>();
+        for (Department d : week.departments()) {
+            deptCodes.add(d.code());
+        }
+        refreshComboItems(docDeptCombo, deptCodes);
+        refreshComboItems(roomDeptCombo, deptCodes);
+
+        List<String> roomTypeCodes = new ArrayList<>();
+        for (RoomType rt : week.roomTypes()) {
+            roomTypeCodes.add(rt.code());
+        }
+        refreshComboItems(roomTypeCombo, roomTypeCodes);
+
+        // Cases à cocher Spécialités (Médecin)
+        List<String> prevCheckedSpecs = new ArrayList<>();
+        for (Map.Entry<String, CheckBox> entry : docSpecialtyChecks.entrySet()) {
+            if (entry.getValue().isSelected()) prevCheckedSpecs.add(entry.getKey());
+        }
+        docSpecialtiesBox.getChildren().clear();
+        docSpecialtyChecks.clear();
+        for (Specialty s : week.specialties()) {
+            CheckBox cb = new CheckBox(s.code());
+            if (prevCheckedSpecs.contains(s.code())) cb.setSelected(true);
+            docSpecialtyChecks.put(s.code(), cb);
+            docSpecialtiesBox.getChildren().add(cb);
+        }
+
+        // Cases à cocher Équipements (Salle)
+        List<String> prevCheckedEquip = new ArrayList<>();
+        for (Map.Entry<String, CheckBox> entry : roomEquipChecks.entrySet()) {
+            if (entry.getValue().isSelected()) prevCheckedEquip.add(entry.getKey());
+        }
+        roomEquipBox.getChildren().clear();
+        roomEquipChecks.clear();
+        for (Equipment eq : week.equipment()) {
+            CheckBox cb = new CheckBox(eq.code());
+            if (prevCheckedEquip.contains(eq.code())) cb.setSelected(true);
+            roomEquipChecks.put(eq.code(), cb);
+            roomEquipBox.getChildren().add(cb);
+        }
+    }
+
+    private void refreshComboItems(ComboBox<String> combo, List<String> items) {
+        String prev = combo.getValue();
+        combo.getItems().setAll(items);
+        if (prev != null && combo.getItems().contains(prev)) {
+            combo.setValue(prev);
+        } else if (!combo.getItems().isEmpty()) {
+            combo.setValue(combo.getItems().get(0));
+        }
     }
 
     // [NOTE] Pré-remplit le formulaire avec la demande sélectionnée dans le tableau pour passer en mode Édition.
@@ -651,5 +919,181 @@ public final class DataManagementController {
     private void setFormMessage(String msg, boolean isError) {
         formErrorLabel.setText(msg);
         formErrorLabel.setTextFill(isError ? Color.web("#DC2626") : Color.web("#059669"));
+    }
+
+    private void setTargetMessage(Label lbl, String msg, boolean isError) {
+        lbl.setText(msg);
+        lbl.setTextFill(isError ? Color.web("#DC2626") : Color.web("#059669"));
+    }
+
+    // ==================== HANDLERS CRUD DÉPARTEMENTS / MÉDECINS / SALLES ====================
+
+    private void handleSaveDepartment() {
+        try {
+            dataService.saveDepartment(deptCodeField.getText(), deptNameField.getText());
+            setTargetMessage(deptMsgLabel, "Département enregistré avec succès.", false);
+            deptCodeField.clear();
+            deptNameField.clear();
+        } catch (RuntimeException ex) {
+            setTargetMessage(deptMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
+    }
+
+    private void handleLoadDepartmentForEdit() {
+        Department sel = departmentTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(deptMsgLabel, "Sélectionnez d'abord un département dans l'onglet Départements.", true);
+            return;
+        }
+        deptCodeField.setText(sel.code());
+        deptNameField.setText(sel.name());
+        setTargetMessage(deptMsgLabel, "Département " + sel.code() + " chargé pour modification.", false);
+    }
+
+    private void handleDeleteDepartment() {
+        Department sel = departmentTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(deptMsgLabel, "Sélectionnez un département à supprimer.", true);
+            return;
+        }
+        try {
+            dataService.removeDepartment(sel.code());
+            setTargetMessage(deptMsgLabel, "Département " + sel.code() + " supprimé.", false);
+        } catch (RuntimeException ex) {
+            setTargetMessage(deptMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
+    }
+
+    private void handleSaveDoctor() {
+        List<String> selectedSpecs = new ArrayList<>();
+        for (Map.Entry<String, CheckBox> entry : docSpecialtyChecks.entrySet()) {
+            if (entry.getValue().isSelected()) selectedSpecs.add(entry.getKey());
+        }
+        List<Integer> daysOff = new ArrayList<>();
+        for (int i = 0; i < docDayOffChecks.size(); i++) {
+            if (docDayOffChecks.get(i).isSelected()) daysOff.add(i);
+        }
+        Integer breakStart = docHasBreakCheck.isSelected() ? docBreakStartSpinner.getValue() : null;
+        Integer breakEnd = docHasBreakCheck.isSelected() ? docBreakEndSpinner.getValue() : null;
+        try {
+            dataService.saveDoctor(
+                    docCodeField.getText(),
+                    docNameField.getText(),
+                    docEmailField.getText(),
+                    docDeptCombo.getValue(),
+                    selectedSpecs,
+                    docStartHourSpinner.getValue(),
+                    docEndHourSpinner.getValue(),
+                    breakStart,
+                    breakEnd,
+                    daysOff);
+            setTargetMessage(docMsgLabel, "Médecin enregistré avec succès.", false);
+        } catch (RuntimeException ex) {
+            setTargetMessage(docMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
+    }
+
+    private void handleLoadDoctorForEdit() {
+        Doctor sel = doctorTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(docMsgLabel, "Sélectionnez d'abord un médecin dans l'onglet Médecins.", true);
+            return;
+        }
+        docCodeField.setText(sel.code());
+        docNameField.setText(sel.displayName());
+        docEmailField.setText(sel.email() != null ? sel.email() : "");
+        docDeptCombo.setValue(sel.departmentCode());
+        for (Map.Entry<String, CheckBox> entry : docSpecialtyChecks.entrySet()) {
+            entry.getValue().setSelected(sel.specialtyCodes().contains(entry.getKey()));
+        }
+        ZoneId zone = dataService.getCurrentWeek().hospital().timeZone();
+        if (!sel.availability().isEmpty()) {
+            Window first = sel.availability().get(0);
+            int sH = LocalDateTime.ofInstant(first.startsAt(), zone).getHour();
+            int eH = LocalDateTime.ofInstant(first.endsAt(), zone).getHour();
+            docStartHourSpinner.getValueFactory().setValue(sH);
+            docEndHourSpinner.getValueFactory().setValue(eH);
+        }
+        docHasBreakCheck.setSelected(!sel.breaks().isEmpty());
+        if (!sel.breaks().isEmpty()) {
+            Window b = sel.breaks().get(0).window();
+            docBreakStartSpinner.getValueFactory().setValue(LocalDateTime.ofInstant(b.startsAt(), zone).getHour());
+            docBreakEndSpinner.getValueFactory().setValue(LocalDateTime.ofInstant(b.endsAt(), zone).getHour());
+        }
+        for (CheckBox cb : docDayOffChecks) cb.setSelected(false);
+        for (Absence abs : sel.absences()) {
+            LocalDateTime start = LocalDateTime.ofInstant(abs.window().startsAt(), zone);
+            int idx = (int) ChronoUnit.DAYS.between(dataService.getCurrentWeek().startsOn(), start.toLocalDate());
+            if (idx >= 0 && idx < docDayOffChecks.size()) {
+                docDayOffChecks.get(idx).setSelected(true);
+            }
+        }
+        setTargetMessage(docMsgLabel, "Médecin " + sel.displayName() + " chargé pour modification.", false);
+    }
+
+    private void handleDeleteDoctor() {
+        Doctor sel = doctorTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(docMsgLabel, "Sélectionnez un médecin à supprimer.", true);
+            return;
+        }
+        try {
+            dataService.removeDoctor(sel.code());
+            setTargetMessage(docMsgLabel, "Médecin " + sel.displayName() + " supprimé.", false);
+        } catch (RuntimeException ex) {
+            setTargetMessage(docMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
+    }
+
+    private void handleSaveRoom() {
+        List<EquipmentQuantity> equipList = new ArrayList<>();
+        for (Map.Entry<String, CheckBox> entry : roomEquipChecks.entrySet()) {
+            if (entry.getValue().isSelected()) {
+                equipList.add(new EquipmentQuantity(entry.getKey(), 1));
+            }
+        }
+        try {
+            dataService.saveRoom(
+                    roomCodeField.getText(),
+                    roomNameField.getText(),
+                    roomDeptCombo.getValue(),
+                    roomTypeCombo.getValue(),
+                    equipList);
+            setTargetMessage(roomMsgLabel, "Salle enregistrée avec succès.", false);
+        } catch (RuntimeException ex) {
+            setTargetMessage(roomMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
+    }
+
+    private void handleLoadRoomForEdit() {
+        Room sel = roomTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(roomMsgLabel, "Sélectionnez d'abord une salle dans l'onglet Salles.", true);
+            return;
+        }
+        roomCodeField.setText(sel.code());
+        roomNameField.setText(sel.name());
+        roomDeptCombo.setValue(sel.departmentCode());
+        roomTypeCombo.setValue(sel.roomTypeCode());
+        for (CheckBox cb : roomEquipChecks.values()) cb.setSelected(false);
+        for (EquipmentQuantity eq : sel.equipment()) {
+            CheckBox cb = roomEquipChecks.get(eq.equipmentCode());
+            if (cb != null) cb.setSelected(true);
+        }
+        setTargetMessage(roomMsgLabel, "Salle " + sel.name() + " chargée pour modification.", false);
+    }
+
+    private void handleDeleteRoom() {
+        Room sel = roomTable.getSelectionModel().getSelectedItem();
+        if (sel == null) {
+            setTargetMessage(roomMsgLabel, "Sélectionnez une salle à supprimer.", true);
+            return;
+        }
+        try {
+            dataService.removeRoom(sel.code());
+            setTargetMessage(roomMsgLabel, "Salle " + sel.name() + " supprimée.", false);
+        } catch (RuntimeException ex) {
+            setTargetMessage(roomMsgLabel, "Erreur : " + ex.getMessage(), true);
+        }
     }
 }
