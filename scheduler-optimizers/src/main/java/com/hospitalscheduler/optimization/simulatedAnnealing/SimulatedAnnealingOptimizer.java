@@ -15,10 +15,12 @@ import com.hospitalscheduler.optimization.OptimizationResult;
 import com.hospitalscheduler.optimization.OptimizationRunTracker;
 import com.hospitalscheduler.optimization.OptimizationStatus;
 import com.hospitalscheduler.optimization.Optimizer;
+import com.hospitalscheduler.optimization.OptimizerRegistry;
 import com.hospitalscheduler.optimization.ProgressListener;
 import com.hospitalscheduler.optimization.RunControl;
 import com.hospitalscheduler.optimization.StoppingPolicy;
 import com.hospitalscheduler.optimization.common.EvaluatedSchedule;
+import com.hospitalscheduler.repository.ScheduleSnapshot;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -62,6 +64,14 @@ public final class SimulatedAnnealingOptimizer implements Optimizer {
 
     public SimulatedAnnealingOptimizer(CoolingSchedule coolingSchedule) {
         this(coolingSchedule, false, false);
+    }
+
+    // [NOTE] Enregistrement prêt pour OptimizerRegistry.implemented() (chaque appel instancie un moteur neuf).
+    public static OptimizerRegistry.Registration<OptimizerRegistry.NoConfig> registration() {
+        return new OptimizerRegistry.Registration<>(
+                new ScheduleSnapshot.Algorithm("sa.v1", "Simulated Annealing", "1"),
+                json -> OptimizerRegistry.NoConfig.INSTANCE,
+                (monday, cfg) -> new SimulatedAnnealingOptimizer(new GeometricCooling(100.0, 0.95, 0.01), true, false));
     }
 
     public SimulatedAnnealingOptimizer(
