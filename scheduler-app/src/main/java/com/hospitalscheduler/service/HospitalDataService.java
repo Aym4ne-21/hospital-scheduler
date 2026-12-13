@@ -12,8 +12,10 @@ import com.hospitalscheduler.optimization.OptimizationRequest;
 import com.hospitalscheduler.optimization.OptimizationResult;
 import com.hospitalscheduler.optimization.OptimizationStatus;
 import com.hospitalscheduler.optimization.Optimizer;
+import com.hospitalscheduler.optimization.OptimizerRegistry;
 import com.hospitalscheduler.optimization.RunControl;
 import com.hospitalscheduler.optimization.StoppingPolicy;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
 import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
 import com.hospitalscheduler.persistence.HospitalRepositoryJdbc;
 import com.hospitalscheduler.persistence.ScheduleRepositoryJdbc;
@@ -46,6 +48,8 @@ public final class HospitalDataService {
 
     private HospitalRepository hospitalRepository = inMemoryHospitalRepo;
     private ScheduleRepository scheduleRepository = inMemoryScheduleRepo;
+    private final OptimizerRegistry optimizerRegistry = OptimizerRegistry.implemented();
+    private DefaultOptimizationService optimizationService = createOptimizationService();
     private DatabaseConfig activeDbConfig = DatabaseConfig.fromEnvironment();
     private boolean postgresConnected = false;
 
@@ -103,6 +107,7 @@ public final class HospitalDataService {
         DatabaseConfig.testConnection(ds);
         this.hospitalRepository = new HospitalRepositoryJdbc(ds);
         this.scheduleRepository = new ScheduleRepositoryJdbc(ds);
+        this.optimizationService = createOptimizationService();
         this.activeDbConfig = config;
         this.postgresConnected = true;
         refreshSavedSchedules();
@@ -113,9 +118,62 @@ public final class HospitalDataService {
     public void switchToInMemoryMode() {
         this.hospitalRepository = inMemoryHospitalRepo;
         this.scheduleRepository = inMemoryScheduleRepo;
+        this.optimizationService = createOptimizationService();
         this.postgresConnected = false;
         refreshSavedSchedules();
         notifyStateChanged();
+    }
+
+    // [NOTE] Construit le DefaultOptimizationService officiel relié aux repositories actifs et à OptimizerRegistry.
+    private DefaultOptimizationService createOptimizationService() {
+        return new DefaultOptimizationService(
+                this.hospitalRepository,
+                this.scheduleRepository,
+                HospitalWeekMapper::toOptimizationProblem,
+                this.optimizerRegistry);
+    }
+
+    public OptimizerRegistry getOptimizerRegistry() {
+        return optimizerRegistry;
+    }
+
+    public DefaultOptimizationService getOptimizationService() {
+        return optimizationService;
+    }
+
+    // [NOTE] Vérifie si un algorithme est déjà enregistré dans OptimizerRegistry.implemented() (greedy.v1, bb.v1, ga.v1).
+    public boolean isRegisteredEngine(String algorithmId) {
+        if (algorithmId == null) return false;
+        for (ScheduleSnapshot.Algorithm alg : optimizerRegistry.algorithms()) {
+            if (algorithmId.equals(alg.code())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // [NOTE] Prépare la semaine active via DefaultOptimizationService.prepare(...) en garantissant sa présence en repository.
+    public OptimizationService.PreparedSchedule prepareCurrentWeekForRun() {
+        if (currentWeek == null) {
+            throw new IllegalStateException("Aucune semaine chargée à optimiser.");
+        }
+        if (hospitalRepository.loadWeek(currentWeek.hospital().code(), currentWeek.startsOn()).isEmpty()) {
+            saveCurrentWeekToRepository();
+        }
+        return optimizationService.prepare(
+                currentWeek.hospital().code(),
+                currentWeek.startsOn(),
+                Optional.empty(),
+                lockedRequestIds);
+    }
+
+    // [NOTE] Construit un ExecutionPlan officiel via DefaultOptimizationService (settings + plan) pour tout moteur enregistré.
+    public OptimizationService.ExecutionPlan planRegisteredRun(
+            OptimizationService.PreparedSchedule prepared,
+            String scheduleCode,
+            OptimizationConfiguration config) {
+        OptimizationService.RunSettings settings = optimizationService.settings(prepared, scheduleCode, config);
+        return optimizationService.plan(prepared, settings);
     }
 
     // [NOTE] Charge une semaine complète depuis le repository actif (PostgreSQL ou Mémoire) pour un hôpital et un lundi.

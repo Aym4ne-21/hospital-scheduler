@@ -1,7 +1,5 @@
 package com.hospitalscheduler.ui;
 
-import com.hospitalscheduler.model.Schedule;
-import com.hospitalscheduler.optimization.BranchAndBoundOptimizer;
 import com.hospitalscheduler.optimization.FitnessBreakdown;
 import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.OptimizationParameters;
@@ -11,15 +9,21 @@ import com.hospitalscheduler.optimization.OptimizationResult;
 import com.hospitalscheduler.optimization.Optimizer;
 import com.hospitalscheduler.optimization.RunControl;
 import com.hospitalscheduler.optimization.StoppingPolicy;
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
+import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingLocalImprover;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer;
 import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
 import com.hospitalscheduler.optimization.simulatedAnnealing.LinearCooling;
 import com.hospitalscheduler.optimization.simulatedAnnealing.SimulatedAnnealingOptimizer;
+import com.hospitalscheduler.optimization.tabu.TabuSearchOptimizer;
 import com.hospitalscheduler.repository.HospitalWeek;
-import com.hospitalscheduler.repository.ScheduleSnapshot;
+import com.hospitalscheduler.service.DefaultRunManager;
 import com.hospitalscheduler.service.HospitalDataService;
-import com.hospitalscheduler.service.LocalRunManager;
+import com.hospitalscheduler.service.OptimizationService;
 import com.hospitalscheduler.service.RunEvent;
 import com.hospitalscheduler.service.RunHandle;
 import com.hospitalscheduler.service.RunManager;
@@ -92,7 +96,7 @@ public final class LiveRunController {
             Consumer<String> feedbackConsumer) {
         this.dataService = dataService;
         this.settingsController = settingsController;
-        this.runManager = new LocalRunManager(2);
+        this.runManager = new DefaultRunManager(2, 4);
         this.openCalendarAction = openCalendarAction;
         this.feedbackConsumer = feedbackConsumer;
 
@@ -143,16 +147,20 @@ public final class LiveRunController {
         List<String> availableEngines = List.of(
                 "Recuit Simulé (Géométrique)",
                 "Recuit Simulé (Linéaire)",
+                "Algorithme Génétique (GA)",
+                "Algorithme Mémétique",
+                "Hill Climbing",
+                "Recherche Tabou",
                 "Glouton",
                 "Branch and Bound (<= 15)"
         );
         engineACombo.getItems().setAll(availableEngines);
         engineACombo.setValue("Recuit Simulé (Géométrique)");
-        engineACombo.setPrefWidth(220);
+        engineACombo.setPrefWidth(230);
 
         engineBCombo.getItems().setAll(availableEngines);
-        engineBCombo.setValue("Glouton");
-        engineBCombo.setPrefWidth(220);
+        engineBCombo.setValue("Algorithme Génétique (GA)");
+        engineBCombo.setPrefWidth(230);
 
         runSingleBtn.getStyleClass().add("btn-primary");
         runSingleBtn.setOnAction(e -> handleRunSingle());
@@ -190,7 +198,7 @@ public final class LiveRunController {
         controlsRow.getChildren().addAll(pauseBtn, resumeBtn, stopBtn, openCalBtn);
 
         liveStatusLabel.setWrapText(true);
-        liveStatusLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0B63F6; -fx-background-color: #EFF6FF; -fx-padding: 8 12; -fx-background-radius: 8px;");
+        liveStatusLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #334155; -fx-background-color: #F8FAFC; -fx-border-color: #E2E8F0; -fx-border-radius: 5px; -fx-padding: 7 10; -fx-background-radius: 5px;");
 
         setupComparisonTable();
         comparisonTable.setPrefHeight(135);
@@ -228,6 +236,11 @@ public final class LiveRunController {
         comparisonTable.getColumns().addAll(nameCol, statusCol, iterCol, hardCol, softCol, timeCol);
     }
 
+    // [NOTE] Déclenche depuis n'importe quel écran (ex. Planning) une exécution asynchrone via DefaultOptimizationService + DefaultRunManager.
+    public void triggerSingleRun() {
+        handleRunSingle();
+    }
+
     // [NOTE] Lance en arrière-plan le moteur actuellement choisi dans AlgorithmSettingsController.
     private void handleRunSingle() {
         String err = settingsController.validateInputs();
@@ -241,17 +254,10 @@ public final class LiveRunController {
             return;
         }
 
-        ScheduleSnapshot.Algorithm algMeta = settingsController.buildAlgorithmMetadata();
-        Optimizer optimizer = buildOptimizerFromSettings(algMeta, week);
-        if (optimizer == null) {
-            showAlert(Alert.AlertType.INFORMATION, "Moteur en attente",
-                    "Le moteur \"" + algMeta.name() + "\" n'est pas encore intégré.\n"
-                    + "Vous pouvez déjà exécuter Glouton, Branch and Bound ou Recuit Simulé.");
-            return;
-        }
-
-        List<NamedOptimizer> runners = new ArrayList<>();
-        runners.add(new NamedOptimizer(optimizer.getName(), optimizer));
+        String algorithmId = settingsController.buildAlgorithmMetadata().code();
+        Optimizer fallbackOpt = settingsController.buildSelectedOptimizer(week.startsOn());
+        List<NamedRunner> runners = new ArrayList<>();
+        runners.add(new NamedRunner(fallbackOpt.getName(), algorithmId, fallbackOpt));
         startRuns(runners);
     }
 
@@ -270,27 +276,28 @@ public final class LiveRunController {
 
         String labelA = engineACombo.getValue();
         String labelB = engineBCombo.getValue();
-        Optimizer optA = buildOptimizerByLabel(labelA, week);
-        Optimizer optB = buildOptimizerByLabel(labelB, week);
-
-        List<NamedOptimizer> runners = new ArrayList<>();
-        runners.add(new NamedOptimizer("A • " + labelA, optA));
-        runners.add(new NamedOptimizer("B • " + labelB, optB));
+        List<NamedRunner> runners = new ArrayList<>();
+        runners.add(new NamedRunner("A • " + labelA, algorithmIdForLabel(labelA), buildOptimizerByLabel(labelA, week)));
+        runners.add(new NamedRunner("B • " + labelB, algorithmIdForLabel(labelB), buildOptimizerByLabel(labelB, week)));
         startRuns(runners);
     }
 
-    // [NOTE] Démarre une liste de moteurs en parallèle via RunManager et branche leur suivi en direct.
-    private void startRuns(List<NamedOptimizer> runners) {
+    // [NOTE] Prépare la semaine via DefaultOptimizationService.prepare(...) et soumet chaque moteur en parallèle à DefaultRunManager.
+    private void startRuns(List<NamedRunner> runners) {
         cancelActiveRunsSilent();
 
-        HospitalWeek week = dataService.getCurrentWeek();
-        var problem = dataService.getCurrentProblem();
+        OptimizationService.PreparedSchedule prepared;
+        try {
+            prepared = dataService.prepareCurrentWeekForRun();
+        } catch (RuntimeException ex) {
+            showAlert(Alert.AlertType.ERROR, "Erreur de préparation", ex.getMessage());
+            setStatus("Erreur de préparation : " + ex.getMessage());
+            return;
+        }
+
         OptimizationParameters params = settingsController.buildOptimizationParameters();
         FitnessEvaluator evaluator = settingsController.buildFitnessEvaluator();
         StoppingPolicy policy = settingsController.buildStoppingPolicy();
-        GreedyScheduleConstructor greedyConstructor = new GreedyScheduleConstructor(week.startsOn());
-        Schedule initial = greedyConstructor.construct(problem, evaluator);
-        java.util.Set<Long> locked = dataService.getLockedRequestIds();
 
         convergenceChart.getData().clear();
         comparisonTable.getItems().clear();
@@ -303,7 +310,31 @@ public final class LiveRunController {
         updateControlButtons(true, false);
         setStatus("Exécution en cours (" + runners.size() + " moteur(s))...");
 
-        for (NamedOptimizer named : runners) {
+        int idx = 0;
+        for (NamedRunner named : runners) {
+            idx++;
+            Optimizer optimizerToRun;
+            Function<RunControl, OptimizationRequest> requestFactory;
+
+            if (dataService.isRegisteredEngine(named.algorithmId)) {
+                String runCode = "LIVE-" + named.algorithmId.replace(".", "-").toUpperCase(Locale.ROOT)
+                        + "-" + idx + "-" + (System.currentTimeMillis() % 100000);
+                OptimizationConfiguration config = settingsController.buildOptimizationConfiguration(named.algorithmId);
+                OptimizationService.ExecutionPlan executionPlan = dataService.planRegisteredRun(prepared, runCode, config);
+                optimizerToRun = executionPlan.optimizer();
+                requestFactory = executionPlan::request;
+            } else {
+                optimizerToRun = named.fallbackOptimizer;
+                requestFactory = new Function<RunControl, OptimizationRequest>() {
+                    @Override
+                    public OptimizationRequest apply(RunControl control) {
+                        return new OptimizationRequest(
+                                prepared.problem(), params, evaluator,
+                                prepared.initialSchedule(), prepared.lockedRequestIds(), policy, control);
+                    }
+                };
+            }
+
             XYChart.Series<Number, Number> series = new XYChart.Series<>();
             series.setName(named.displayName);
             convergenceChart.getData().add(series);
@@ -312,14 +343,8 @@ public final class LiveRunController {
             comparisonTable.getItems().add(row);
 
             RunHandle handle = runManager.submit(
-                    named.optimizer,
-                    new Function<RunControl, OptimizationRequest>() {
-                        @Override
-                        public OptimizationRequest apply(RunControl control) {
-                            return new OptimizationRequest(
-                                    problem, params, evaluator, initial, locked, policy, control);
-                        }
-                    },
+                    optimizerToRun,
+                    requestFactory,
                     new Consumer<RunEvent>() {
                         @Override
                         public void accept(RunEvent event) {
@@ -335,6 +360,17 @@ public final class LiveRunController {
                 Platform.runLater(() -> onRunCompleted(handle.id(), result, throwable));
             });
         }
+    }
+
+    private String algorithmIdForLabel(String label) {
+        if (label == null) return "greedy.v1";
+        if (label.contains("Branch")) return "bb.v1";
+        if (label.contains("Mémétique")) return "memetic.v1";
+        if (label.contains("Génétique")) return "ga.v1";
+        if (label.contains("Hill")) return "hc.v1";
+        if (label.contains("Tabou")) return "tabu.v1";
+        if (label.contains("Recuit")) return "sa.v1";
+        return "greedy.v1";
     }
 
     // [NOTE] Reçoit chaque RunEvent depuis le thread de calcul et met à jour le LineChart et les violations sur le thread JavaFX.
@@ -490,26 +526,21 @@ public final class LiveRunController {
         liveStatusLabel.setText(text);
     }
 
-    private Optimizer buildOptimizerFromSettings(ScheduleSnapshot.Algorithm algMeta, HospitalWeek week) {
-        GreedyScheduleConstructor greedyConstructor = new GreedyScheduleConstructor(week.startsOn());
-        if ("greedy.v1".equals(algMeta.code())) {
-            return new GreedyOptimizer(greedyConstructor);
-        }
-        if ("bb.v1".equals(algMeta.code())) {
-            return new BranchAndBoundOptimizer(week.startsOn());
-        }
-        if ("sa.v1".equals(algMeta.code())) {
-            return new SimulatedAnnealingOptimizer(
-                    settingsController.buildCoolingSchedule(),
-                    settingsController.isSaAutoCalibrateEnabled(),
-                    settingsController.isSaReheatingEnabled());
-        }
-        return null;
-    }
-
     private Optimizer buildOptimizerByLabel(String label, HospitalWeek week) {
         if (label != null && label.contains("Branch")) {
             return new BranchAndBoundOptimizer(week.startsOn());
+        }
+        if (label != null && label.contains("Mémétique")) {
+            return new GeneticOptimizer(week.startsOn(), settingsController.buildGeneticConfig(), new HillClimbingLocalImprover());
+        }
+        if (label != null && label.contains("Génétique")) {
+            return new GeneticOptimizer(week.startsOn(), settingsController.buildGeneticConfig());
+        }
+        if (label != null && label.contains("Hill")) {
+            return new HillClimbingOptimizer(week.startsOn(), HillClimbingOptimizer.SelectionStrategy.STEEPEST_DESCENT, 5);
+        }
+        if (label != null && label.contains("Tabou")) {
+            return new TabuSearchOptimizer(week.startsOn(), settingsController.buildTabuConfig());
         }
         if (label != null && label.contains("Linéaire")) {
             int maxIter = Math.max(1, settingsController.buildOptimizationParameters().maxIterations());
@@ -556,13 +587,15 @@ public final class LiveRunController {
         alert.showAndWait();
     }
 
-    private static final class NamedOptimizer {
+    private static final class NamedRunner {
         final String displayName;
-        final Optimizer optimizer;
+        final String algorithmId;
+        final Optimizer fallbackOptimizer;
 
-        NamedOptimizer(String displayName, Optimizer optimizer) {
+        NamedRunner(String displayName, String algorithmId, Optimizer fallbackOptimizer) {
             this.displayName = displayName;
-            this.optimizer = optimizer;
+            this.algorithmId = algorithmId;
+            this.fallbackOptimizer = fallbackOptimizer;
         }
     }
 

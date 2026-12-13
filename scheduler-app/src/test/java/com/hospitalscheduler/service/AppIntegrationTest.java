@@ -7,6 +7,9 @@ import com.hospitalscheduler.model.Doctor;
 import com.hospitalscheduler.model.Schedule;
 import com.hospitalscheduler.model.TimeSlot;
 import com.hospitalscheduler.optimization.*;
+import com.hospitalscheduler.optimization.branchandbound.BranchAndBoundOptimizer;
+import com.hospitalscheduler.optimization.config.OptimizationConfiguration;
+import com.hospitalscheduler.optimization.genetic.GeneticOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyOptimizer;
 import com.hospitalscheduler.optimization.greedy.GreedyScheduleConstructor;
 import com.hospitalscheduler.optimization.simulatedAnnealing.GeometricCooling;
@@ -433,17 +436,17 @@ class AppIntegrationTest {
 
         List<RunEvent> receivedEvents = Collections.synchronizedList(new ArrayList<>());
 
-        try (LocalRunManager manager = new LocalRunManager(2)) {
+        try (DefaultRunManager manager = new DefaultRunManager(2, 4)) {
             SimulatedAnnealingOptimizer sa = new SimulatedAnnealingOptimizer(
                     new GeometricCooling(50.0, 0.95, 0.05), false, false);
-            GreedyOptimizer greedy = new GreedyOptimizer(constructor);
+            GeneticOptimizer ga = new GeneticOptimizer(service.getCurrentWeek().startsOn());
 
             RunHandle saHandle = manager.submit(
                     sa,
                     control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
                     receivedEvents::add);
-            RunHandle greedyHandle = manager.submit(
-                    greedy,
+            RunHandle gaHandle = manager.submit(
+                    ga,
                     control -> new OptimizationRequest(problem, params, evaluator, initial, Set.of(), policy, control),
                     receivedEvents::add);
 
@@ -452,12 +455,12 @@ class AppIntegrationTest {
             saHandle.resume();
 
             OptimizationResult saResult = saHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
-            OptimizationResult greedyResult = greedyHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            OptimizationResult gaResult = gaHandle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
 
             assertNotNull(saResult);
-            assertNotNull(greedyResult);
+            assertNotNull(gaResult);
             assertEquals(0, saResult.bestFitness().hardViolations());
-            assertEquals(0, greedyResult.bestFitness().hardViolations());
+            assertEquals(0, gaResult.bestFitness().hardViolations());
             assertFalse(receivedEvents.isEmpty());
 
             // Vérifie le score de tracé et le comparateur de meilleur résultat
@@ -465,7 +468,7 @@ class AppIntegrationTest {
             double scoreZeroViol = LiveRunController.computePlotScore(new FitnessBreakdown(0, 500.0));
             assertTrue(scoreZeroViol < scoreHighViol);
 
-            OptimizationResult winner = LiveRunController.pickBetterResult(greedyResult, saResult);
+            OptimizationResult winner = LiveRunController.pickBetterResult(gaResult, saResult);
             assertNotNull(winner);
         }
     }
@@ -587,6 +590,35 @@ class AppIntegrationTest {
             assertTrue(summaries.get(0).stdDevSoftCost() > 14.0 && summaries.get(0).stdDevSoftCost() < 14.2);
         } finally {
             Files.deleteIfExists(tmpCsv);
+        }
+    }
+
+    // [NOTE] Vérifie l'intégration complète UI/Service avec DefaultOptimizationService, OptimizerRegistry et DefaultRunManager.
+    @Test
+    void backendIntegrationUsesDefaultOptimizationServiceAndOptimizerRegistryWithDefaultRunManager() throws Exception {
+        HospitalDataService service = new HospitalDataService();
+        assertTrue(service.isRegisteredEngine("greedy.v1"));
+        assertTrue(service.isRegisteredEngine("bb.v1"));
+        assertTrue(service.isRegisteredEngine("ga.v1"));
+
+        OptimizationService.PreparedSchedule prepared = service.prepareCurrentWeekForRun();
+        OptimizationConfiguration config = new OptimizationConfiguration(
+                "ga.v1",
+                42L,
+                25,
+                Optional.of(Duration.ofSeconds(10)),
+                OptionalInt.empty(),
+                new OptimizationConfiguration.Weights(5.0, 3.0, 2.0),
+                "structural-seed.v1");
+        OptimizationService.ExecutionPlan plan = service.planRegisteredRun(prepared, "SCH-GA-BACKEND", config);
+
+        List<RunEvent> events = Collections.synchronizedList(new ArrayList<>());
+        try (DefaultRunManager manager = new DefaultRunManager(2, 4)) {
+            RunHandle handle = manager.submit(plan.optimizer(), plan::request, events::add);
+            OptimizationResult result = handle.result().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertNotNull(result);
+            assertEquals(0, result.bestFitness().hardViolations());
+            assertFalse(events.isEmpty());
         }
     }
 
