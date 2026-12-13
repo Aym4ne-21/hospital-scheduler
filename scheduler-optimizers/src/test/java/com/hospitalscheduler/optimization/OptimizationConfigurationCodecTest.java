@@ -7,6 +7,34 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OptimizationConfigurationCodecTest {
+    @Test void localSearchDefaultsAndRegistryTypesMatchExistingEngines() {
+        assertEquals("{\"strategy\":\"STEEPEST_DESCENT\",\"maxRestarts\":0,\"restartSteps\":4}", codec.engineConfig("hc.v1", "{}"));
+        assertEquals("{\"tenure\":15,\"aspiration\":true,\"diversification\":true,\"diversificationAfter\":20}", codec.engineConfig("tabu.v1", "{}"));
+        var registry = OptimizerRegistry.implemented();
+        var monday = java.time.LocalDate.of(2026, 11, 16);
+        assertInstanceOf(com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer.class, registry.create("hc.v1", monday, "{}"));
+        assertInstanceOf(com.hospitalscheduler.optimization.tabu.TabuSearchOptimizer.class, registry.create("tabu.v1", monday, "{}"));
+    }
+    @Test void localSearchOptionsRoundTripIncludingBooleanSettings() {
+        for (var entry : Map.of("hc.v1", "{\"strategy\":\"FIRST_IMPROVEMENT\",\"maxRestarts\":2,\"restartSteps\":3}",
+                "tabu.v1", "{\"tenure\":7,\"aspiration\":false,\"diversification\":false,\"diversificationAfter\":9}").entrySet()) {
+            var config = new OptimizationConfiguration(entry.getKey(), 42, 3, Optional.empty(), OptionalInt.empty(),
+                    new OptimizationConfiguration.Weights(1, 1, 1), "structural-seed.v1", entry.getValue());
+            assertEquals(entry.getValue(), config.engineConfigJson());
+            assertEquals(config, codec.decode(codec.encode(config)));
+        }
+    }
+    @Test void localSearchInvalidSettingsAreRejectedByCodecAndRegistry() {
+        var invalid = Map.of("hc.v1", List.of("{\"strategy\":\"RANDOM\"}", "{\"maxRestarts\":-1}",
+                "{\"restartSteps\":0}", "{\"maxRestarts\":1.5}", "{\"maxRestarts\":true}", "{\"unknown\":1}", "{\"maxRestarts\":0,\"maxRestarts\":1}"),
+                "tabu.v1", List.of("{\"tenure\":0}", "{\"diversificationAfter\":0}", "{\"aspiration\":1}",
+                "{\"tenure\":true}", "{\"tenure\":2147483648}", "{\"unknown\":1}", "{\"tenure\":1,\"tenure\":2}"));
+        var registry = OptimizerRegistry.implemented();
+        invalid.forEach((algorithm, settings) -> settings.forEach(json -> {
+            assertThrows(IllegalArgumentException.class, () -> codec.engineConfig(algorithm, json));
+            assertThrows(IllegalArgumentException.class, () -> registry.create(algorithm, java.time.LocalDate.of(2026, 11, 16), json));
+        }));
+    }
     private final OptimizationConfigurationCodec codec = new OptimizationConfigurationCodec();
     private OptimizationConfiguration configuration() {
         return new OptimizationConfiguration("greedy.v1", Long.MIN_VALUE, 100,

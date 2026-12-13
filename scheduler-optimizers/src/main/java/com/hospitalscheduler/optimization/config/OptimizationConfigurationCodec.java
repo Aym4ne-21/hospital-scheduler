@@ -7,6 +7,8 @@ import com.hospitalscheduler.optimization.common.IntegerStabilityEvaluator;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import com.hospitalscheduler.optimization.genetic.GeneticConfig;
+import com.hospitalscheduler.optimization.hillClimbing.HillClimbingOptimizer.SelectionStrategy;
+import com.hospitalscheduler.optimization.tabu.TabuSearchConfig;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
@@ -60,8 +62,31 @@ public final class OptimizationConfigurationCodec {
     /** Canonical engine object for the selected registered configuration family. */
     public String engineConfig(String algorithmId, String json) {
         if (algorithmId.equals("ga.v1")) return geneticJson(geneticConfig(json));
+        if (algorithmId.equals("hc.v1")) {
+            HillClimbingSettings c = hillClimbingConfig(json);
+            return "{\"strategy\":\"" + c.strategy() + "\",\"maxRestarts\":" + c.maxRestarts() + ",\"restartSteps\":" + c.restartSteps() + "}";
+        }
+        if (algorithmId.equals("tabu.v1")) {
+            TabuSearchConfig c = TabuSearchConfig.fromJson(json);
+            return "{\"tenure\":" + c.tenure() + ",\"aspiration\":" + c.aspiration()
+                    + ",\"diversification\":" + c.diversification() + ",\"diversificationAfter\":" + c.diversificationAfter() + "}";
+        }
         if (!Set.of("greedy.v1", "bb.v1").contains(algorithmId)) throw new IllegalArgumentException("Unsupported algorithm: " + algorithmId);
         return engineConfig(json);
+    }
+    /** Settings accepted by the existing Hill Climbing constructors. */
+    public record HillClimbingSettings(SelectionStrategy strategy, int maxRestarts, int restartSteps) {
+        public HillClimbingSettings {
+            Objects.requireNonNull(strategy);
+            if (maxRestarts < 0 || restartSteps < 1) throw new IllegalArgumentException("Invalid Hill Climbing restart settings");
+        }
+    }
+    public static HillClimbingSettings hillClimbingConfig(String json) {
+        Map<String, Object> values = object(new Parser(json).parse());
+        if (!Set.of("strategy", "maxRestarts", "restartSteps").containsAll(values.keySet()))
+            throw new IllegalArgumentException("Unsupported Hill Climbing settings");
+        return new HillClimbingSettings(SelectionStrategy.valueOf(optionString(values, "strategy", "STEEPEST_DESCENT")),
+                optionInt(values, "maxRestarts", 0), optionInt(values, "restartSteps", 4));
     }
     /** Uses the same bounded JSON parser as the persisted envelope. Omitted GA options receive effective defaults. */
     public static GeneticConfig geneticConfig(String json) {
@@ -107,6 +132,7 @@ public final class OptimizationConfigurationCodec {
             if (!key.matches("[A-Za-z]+")) throw new IllegalArgumentException("Invalid engine key");
             String rendered;
             if (value instanceof String text && text.matches("[A-Z_]+")) rendered = "\"" + text + "\"";
+            else if (value instanceof Boolean flag) rendered = flag.toString();
             else rendered = number(value).toString();
             fields.add("\"" + key + "\":" + rendered);
         });
@@ -218,6 +244,8 @@ public final class OptimizationConfigurationCodec {
             if (peek('{')) return objectValue(depth + 1);
             if (peek('"')) return quoted();
             if (text.startsWith("null", position)) { position += 4; return null; }
+            if (text.startsWith("true", position)) { position += 4; return Boolean.TRUE; }
+            if (text.startsWith("false", position)) { position += 5; return Boolean.FALSE; }
             int begin = position;
             take('-');
             if (!take('0')) { if (!digit('1', '9')) throw error(); while (digit('0', '9')) { /* consume digits */ } }

@@ -12,6 +12,12 @@ import static com.hospitalscheduler.service.ReschedulingFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StabilityReschedulingTest {
+    @Test void newlyRegisteredEnginesCannotOptIntoUnverifiedStabilityMode() {
+        var f = new Fixture(updated(false, false), Set.of());
+        var prepared = service.prepare(f.optimization, f.source, Set.of());
+        for (String algorithm : List.of("hc.v1", "tabu.v1"))
+            assertThrows(IllegalArgumentException.class, () -> service.planStability(f.optimization, prepared, "new", settings(algorithm)));
+    }
     private final ReschedulingService service = new ReschedulingService(MONDAY);
     private OptimizationConfiguration settings(String algorithm) {
         return new OptimizationConfiguration(algorithm, 42, 20, Optional.empty(), OptionalInt.empty(),

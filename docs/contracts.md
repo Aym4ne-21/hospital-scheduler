@@ -619,10 +619,10 @@ configs before factories are invoked. Factories must return a fresh engine for
 each run and retain no run-specific mutable state. Config parsers must reject unknown
 keys, invalid ranges and unsupported variants rather than silently ignoring options.
 
-`implemented()` registers `greedy.v1`, `bb.v1` and `ga.v1`. Greedy and B&B use typed
+`implemented()` registers `greedy.v1`, `bb.v1`, `ga.v1`, `hc.v1` and `tabu.v1`. Greedy and B&B use typed
 `NoConfig` and accept only an empty JSON object (with JSON whitespace inside). GA uses
-`GeneticConfig` (section 13). Reserved IDs `hc.v1`, `sa.v1`, `tabu.v1`, `memetic.v1`
-remain outside the default catalog. Tabu Search supplies its own composable
+`GeneticConfig` (section 13). Reserved IDs `sa.v1` and `memetic.v1`
+remain outside the default catalog. Tabu Search uses its existing composable
 `TabuSearchOptimizer.registration()`; its implementation and settings are unchanged.
 There is no placeholder engine and no dependency on JavaFX, app classes or JDBC.
 
@@ -807,8 +807,16 @@ The codec provides `decode(String)`, `encode(OptimizationConfiguration)`,
 `engineConfig(String)`, `evaluator(OptimizationConfiguration)` and
 `matchesEvaluator(OptimizationConfiguration,FitnessEvaluator)`. Schema v1 requires
 all fields shown in section 11.4; null is allowed only for absent stopping limits.
-Supported algorithms are Greedy, B&B and GA. Greedy and B&B require an empty engine
-object; GA accepts the typed options in section 13. Initialization
+Supported algorithms are Greedy, B&B, GA, Hill Climbing and Tabu Search. Greedy and B&B require an empty engine
+object; GA accepts the typed options in section 13. Hill Climbing accepts `strategy`
+(`STEEPEST_DESCENT` by default or `FIRST_IMPROVEMENT`), `maxRestarts` (default 0,
+nonnegative) and `restartSteps` (default 4, positive). Tabu Search reuses its existing
+settings: `tenure` (default 15, positive), `aspiration` (default true),
+`diversification` (default true) and `diversificationAfter` (default 20, positive).
+Omitted options receive these defaults; canonical encoding records all effective settings.
+The Boolean Tabu options require JSON booleans. Stability mode remains restricted
+to the previously verified Greedy, B&B and GA engines; HC and Tabu reject that objective.
+Initialization
 is `structural-seed.v1` or `saved-schedule.v1`, matching the actual preparation source.
 Unknown algorithms, initialization modes, versions, fields, duplicate keys, fractional
 integer settings and out-of-range numbers are errors. Weights must be finite and
