@@ -1,4 +1,0 @@
-algorithm,instance,hard_violations,soft_cost,runtime_ms
-bb.v1,exact-reference-6.json,0,22.0,4
-bb.v1,exact-reference-8.json,0,39.0,32
-bb.v1,exact-reference-10.json,0,63.0,18

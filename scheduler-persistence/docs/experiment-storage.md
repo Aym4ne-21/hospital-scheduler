@@ -42,7 +42,7 @@ Nonfeasible results count in the averages. A single result has an undefined samp
 standard deviation, represented by `OptionalDouble.empty()`.
 A saved history's point index retains the existing `OptimizationResult.history()` order.
 
-## Six-request reference for Amine
+## Six-request exact reference
 
 Load `datasets/exact-reference-6.json` with the existing dataset loader.
 Tests can use `SixRequestReference` in `scheduler-test-support`.
@@ -57,16 +57,10 @@ Doctor gaps and workload imbalance are zero. The reversed starting order scores 
 The exact test checks all 720 feasible permutations and requires B&B to certify
 the same optimum. A separate test loads the committed JSON through the app codec.
 
-## Remaining team integration
+## Application integration
 
-- Amine connects the lab runner, tuning, CSV and charts to these repository methods,
-  supplies the actual input snapshot/settings and records failures that produce no result.
-- Aymane adds `ExperimentRepositoryJdbcIT` to any explicit CI test selection.
-- Youness uses the stored schedule histories to reopen past curves.
-
-Run all PostgreSQL tests on a Docker-enabled machine with
-`sh mvnw -pl scheduler-persistence -am -Ppersistence-it verify`.
-In this workspace, the four JDBC suites passed on an isolated native PostgreSQL
-server. The real migration script passed V002→V003 upgrade, data preservation,
-replay and checksum checks. Docker authentication is still required to run
-`MigrationIT` and certify the Testcontainers execution.
+`ExperimentService` saves completed runs, frozen instances and comparison settings.
+The experiment screen reopens these results, displays SQL aggregates and saved
+convergence curves, and exports CSV reports. CI includes `ExperimentRepositoryJdbcIT`.
+See the [experiments guide](../../docs/experiments.md) for the user workflow and
+the [README](../../README.md#verify-and-project-documents) for test commands.

@@ -79,7 +79,10 @@ public final class HospitalDataService {
     private final List<Runnable> stateListeners = new ArrayList<>();
 
     // The desktop starts with no records until its selected PostgreSQL profile connects.
-    public HospitalDataService() { applyWeek(emptyWeek("HOSPITAL", java.time.LocalDate.now().with(java.time.DayOfWeek.MONDAY))); }
+    public HospitalDataService() {
+        applyWeek(emptyWeek(RealisticHospitalDataset.HOSPITAL_CODE,
+                java.time.LocalDate.now(java.time.ZoneId.of("Africa/Casablanca")).with(java.time.DayOfWeek.MONDAY)));
+    }
 
     /** Explicit input injection for headless tests and tools; the desktop starts empty and connects to PostgreSQL. */
     public HospitalDataService(HospitalWeek input) { injectedData = true; applyWeek(saveAndReloadInMemory(input)); }

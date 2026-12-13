@@ -1,7 +1,6 @@
 package com.hospitalscheduler.ui;
 
 import com.hospitalscheduler.optimization.FitnessBreakdown;
-import com.hospitalscheduler.optimization.FitnessEvaluator;
 import com.hospitalscheduler.optimization.OptimizationParameters;
 import com.hospitalscheduler.optimization.OptimizationProgress;
 import com.hospitalscheduler.optimization.OptimizationRequest;
@@ -36,7 +35,6 @@ import javafx.scene.layout.VBox;
 
 import java.util.Objects;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;

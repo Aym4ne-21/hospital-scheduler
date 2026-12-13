@@ -1,112 +1,117 @@
 # Hospital Scheduler
 
-Java 17 / JavaFX desktop application for a week of hospital appointments. The dashboard uses a simple navy and mint interface with Inter typography.
+A Java 17 / JavaFX desktop app for planning hospital outpatient appointments. Manage doctors, rooms, patients and requests; generate and compare schedules with seven optimization algorithms; adjust the timetable and save confirmed appointments in PostgreSQL.
 
-## Launch
+## Run after cloning
 
-On Linux, run `bash launch.sh`. On Windows, run `launch.cmd`. The first launch builds the application and downloads its dependencies; install JDK 17 first. A normal graphical desktop is required.
+Install **JDK 17**, **Git**, and **Docker with Compose v2**. Start Docker Desktop on Windows/macOS, or the Docker service on Ubuntu. An internet connection is needed for the first build and container download. Maven and JavaFX are downloaded automatically; no IDE or separate Maven installation is needed.
 
-The packaged Linux application includes Java: open `scheduler-app/target/dist/linux/app-image/HospitalScheduler/bin/HospitalScheduler`. The Debian installer is in `scheduler-app/target/dist/linux/deb/`. Build these with:
+Clone the repository, then run the command for your system from its root:
 
-```sh
-bash scheduler-app/packaging/build-linux-installer.sh app-image
-bash scheduler-app/packaging/build-linux-installer.sh deb
+```bash
+git clone https://github.com/Aym4ne-21/hospital-scheduler.git
+cd hospital-scheduler
 ```
 
-On Windows with JDK 17 and WiX 3 installed:
+| System | First launch | Later launches |
+| --- | --- | --- |
+| Windows 10/11, x64 | `launch.cmd --setup-local` | `launch.cmd` |
+| Ubuntu desktop, x64 | `bash launch.sh --setup-local` | `bash launch.sh` |
+| macOS, Intel or Apple Silicon | `bash launch.sh --setup-local` | `bash launch.sh` |
+
+In Windows PowerShell, prefix the command with `.\`, for example `.\launch.cmd --setup-local`.
+
+On Ubuntu, install the desktop prerequisites with:
+
+```bash
+sudo apt update
+sudo apt install openjdk-17-jdk libgtk-3-0
+```
+
+Install Docker Engine and its Compose plugin using the [Docker Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/). On Windows/macOS, install [Docker Desktop](https://docs.docker.com/desktop/). Set `JAVA_HOME` to your JDK 17 directory if Java cannot be found. On Apple Silicon, use an ARM64 JDK; on Intel machines, use an x64 JDK.
+
+Before setup, check that `docker compose version` and `docker info` work from your terminal. A Docker socket permission error on Ubuntu requires completing Docker's user-access setup before running the app's setup command. Docker Desktop must use Linux containers for PostgreSQL.
+
+**First setup** builds the app, generates a private database password, starts Docker PostgreSQL, applies migrations, inserts synthetic Atlas hospital data, saves a feasible initial timetable and opens the app. The data contains **12 doctors, 8 rooms, 120 patients and 150 appointment requests** for the current week. The initial dashboard reads this data from PostgreSQL. Running setup again preserves existing records and saved schedules.
+
+The default hospital is **HOSPITAL-ATLAS**. To reopen another week, enter its Monday in the top bar and click **Load**. Setup adds data for the current week; previous weeks remain available. To configure the database without opening a window, use `launch.cmd --setup-only` or `bash launch.sh --setup-only`.
+
+This is a desktop application; Android, iOS and browser execution are outside its scope. Native packages must match the target OS and CPU architecture. Windows/macOS builds require validation on those systems.
+
+## Local database
+
+The configuration is in `scheduler-persistence/compose.yaml`; private settings are generated in `scheduler-persistence/.env`. The default endpoint is `127.0.0.1:55432`, database `hospital_scheduler`, user `scheduler`. The app saves its connection profile under `~/.config/hospital-scheduler/databases.properties` (`%USERPROFILE%\.config\hospital-scheduler\databases.properties` on Windows).
+
+Run these commands from the repository root on any system:
+
+```bash
+docker compose -f scheduler-persistence/compose.yaml up -d --wait
+docker compose -f scheduler-persistence/compose.yaml ps
+docker compose -f scheduler-persistence/compose.yaml logs --tail=50 postgres
+docker compose -f scheduler-persistence/compose.yaml stop
+```
+
+Start Docker and run `up -d --wait` before launching the app after restarting your computer. The named Docker volume retains records when the container is stopped or removed. `docker compose ... down -v` deletes that database volume.
+
+If port 55432 is occupied, edit `PROJECT15_DB_PORT` in `scheduler-persistence/.env` and rerun `--setup-local`. Keep the password unchanged for an existing volume. To apply migrations manually:
+
+```bash
+docker compose -f scheduler-persistence/compose.yaml exec -T postgres bash /workspace/scripts/migrate-database.sh
+```
+
+**Existing PostgreSQL / Supabase:** apply the three SQL migrations in `scheduler-persistence/src/main/resources/db/migration/` in numbered order to an empty database, wrapping each script in `BEGIN;` and `COMMIT;`, then launch normally and use **PostgreSQL** to enter its URL, username and password. Supabase uses the database connection from its **Connect** panel and the database password; the app enables SSL. A local Docker database is unnecessary when using a remote database. For an already managed schema, use the migration script rather than reapplying SQL directly.
+
+`JDBC_DATABASE_URL` / `DATABASE_URL`, `PGUSER` and `PGPASSWORD` override the saved startup profile. Remove the URL overrides before running `--setup-local`. If connection fails, check Docker, the port and the selected profile; the app does not substitute in-memory demo records.
+
+## Build desktop installers
+
+Build each installer **on its target operating system** with JDK 17. JavaFX native libraries are selected automatically by Maven. Installers include a Java runtime; end users do not need a JDK. PostgreSQL remains separate: run the repository's local setup once, or connect to an existing local/remote database through **PostgreSQL**.
+
+**Windows `.exe` or `.msi`:** install WiX Toolset **3.x**, with `candle.exe` and `light.exe` on `PATH`. In PowerShell:
+
+Set `JAVA_HOME` to the JDK 17 directory before running the packaging script.
 
 ```powershell
-.\scheduler-app\packaging\build-windows-installer.ps1 -Type msi
+powershell -ExecutionPolicy Bypass -File .\scheduler-app\packaging\build-windows-installer.ps1 -Type exe -AppVersion 1.0.0
+# Replace exe with msi for an MSI installer, or app-image for a portable folder (no WiX needed).
 ```
 
-## Use
+Output: `scheduler-app/target/dist/windows/`. A portable `HospitalScheduler` folder must be distributed in full, including its runtime.
 
-1. The app connects to the selected PostgreSQL profile on startup. Use **PostgreSQL** to choose local PostgreSQL or Supabase. It shows an empty disconnected state if the connection fails; it never substitutes demo records.
-2. Choose an algorithm, seed, stopping budget, fitness weights and engine settings in **Optimisation**. Branch and bound is for at most 15 requests. The memetic engine uses the genetic settings plus local improvement.
-3. Start a single run or a parallel race. Pause, resume and stop are available; the best timetable and curves update during execution.
-4. In **Planning & Calendrier**, filter by doctor or room. Drag appointments, inspect conflicts, lock bookings, or reschedule an absence / urgent arrival using the selected algorithm. Hard violations take priority; rescheduling then prioritises preserving existing bookings.
-5. Save a candidate to retain the actual winning algorithm, settings, seed, history and locks. Confirm only a timetable with zero hard violations. Confirmation replaces the previous version atomically.
-6. In **Expériences**, select sizes and algorithms to compare 20 seeds per cell. Reopen the saved experiment code, export runs / summaries, inspect box plots, saved convergence curves and database aggregates. The parameter grid uses a separate generated tuning instance.
-7. Select a booking and use the appointment-slip action to print through JavaFX.
+**Ubuntu `.deb`:** install the packaging tools, then build and install:
 
-Patient preferences are optional lines such as `MONDAY 09:00 11:00 2`: weekday, preferred start, preferred end and positive integer weight. Preferences affect soft cost; availability remains a hard constraint.
-
-## PostgreSQL
-
-The dashboard, confirmed timetable and graph use PostgreSQL. No demo data is automatically generated. The initial local records are synthetic data explicitly inserted into the database for testing, not real patient records.
-
-To start the managed local database on Linux:
-
-```sh
-python3 scripts/local-database.py start
+```bash
+sudo apt install fakeroot dpkg-dev
+bash scheduler-app/packaging/build-linux-installer.sh deb 1.0.0
+sudo apt install ./scheduler-app/target/dist/linux/deb/*.deb
 ```
 
-This uses a private persistent directory under `~/.local/share/hospital-scheduler/`, port 55432, and a private connection profile under `~/.config/hospital-scheduler/databases.properties`. It does not change the system PostgreSQL server on port 5432. Run `python3 scripts/local-database.py stop` to stop it.
+Use `app-image` instead of `deb` to create a portable Linux folder. Output: `scheduler-app/target/dist/linux/<type>/`.
 
-For an existing local database or Supabase, apply the three numbered migrations:
+**macOS `.dmg`:** use a JDK matching the Mac's architecture:
 
-```sh
-PGHOST=127.0.0.1 PGPORT=5432 PGUSER=your_user PGDATABASE=your_database \
-  bash scheduler-persistence/scripts/migrate-database.sh
+```bash
+bash scheduler-app/packaging/build-macos-installer.sh dmg 1.0.0
 ```
 
-Use `PGPASSWORD` or your normal PostgreSQL password mechanism. The database role needs permission to install `btree_gist`. Connect using the **PostgreSQL** button and a JDBC URL such as `jdbc:postgresql://127.0.0.1:5432/your_database`. Environment defaults: `JDBC_DATABASE_URL`, `PGUSER`, `PGPASSWORD`.
+Open the generated DMG and copy **HospitalScheduler.app** to Applications. Use `pkg` for a PKG installer or `app-image` for an application bundle. Output: `scheduler-app/target/dist/macos/<type>/`. Local builds are unsigned; public distribution requires Apple signing and notarization.
 
-In **PostgreSQL**, choose `LOCAL` or `SUPABASE`, enter the PostgreSQL URL, user and database password, then connect. Profiles are saved privately and the selected one is reused at startup. Switching reloads data from the chosen database; databases are independent. A failed connection keeps the previous database active.
+Packaging scripts run tests and quality checks before creating the installer. Move or remove an existing output folder before building the same package again. **Publish installers as GitHub Release assets, not committed binaries.** Build output, passwords and database volumes are excluded from Git.
 
-For Supabase, copy the **Direct connection** or **Session pooler** settings from the project **Connect** panel. Session mode on port 5432 is suitable when the desktop needs IPv4. The app enforces SSL for the Supabase profile. Transaction pooler port 6543 is also supported with JDBC prepared statements disabled (`prepareThreshold=0`). Use the database password, not the anon/publishable API key. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
+Platform packaging details: [JDK 17 jpackage](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html), [JavaFX Maven setup](https://openjfx.io/openjfx-docs/).
 
-`DATABASE_URL=postgresql://user:password@host:5432/postgres` and `JDBC_DATABASE_URL` are both supported. `PGUSER` / `PGPASSWORD` can be separate environment values. For stronger certificate verification, provide `sslmode=verify-full` and the CA certificate settings in the URL.
+## Verify and project documents
 
-Connecting reopens the matching stored hospital week and its confirmed timetable when they exist. Generated instances in PostgreSQL mode use separate hospital codes to keep their data isolated.
-
-See the [experiments quick guide](docs/experiments.md) for comparisons, parameter tuning and saved results.
-
-Save the hospital week, candidates and experiments to PostgreSQL to reopen them after restarting. The database prevents overlapping confirmed doctor or room reservations.
-
-The dashboard chart counts only **confirmed appointment start dates** from SQL, grouped by hospital timezone and selected week. It excludes candidates, previews and patient availability. Confirm a timetable or press **Charger** to refresh the counts.
-
-## Realistic local test week
-
-The Atlas dataset is synthetic and preserves the existing starter hospital. It contains 4 departments, 12 doctors, 8 rooms, 120 patients and 150 requests. It includes repeat visits, morning/afternoon availability, preferred windows, varied durations and urgency, lunch breaks, training absences and equipment requirements.
-
-```sh
-sh mvnw -B -DskipTests -Pjpackage-input package
-java -cp 'scheduler-app/target/classes:scheduler-app/target/jpackage-input/*' \
-  com.hospitalscheduler.tools.PopulateDatabase --realistic --week 2026-12-14
-```
-
-The command writes only to the saved **LOCAL** profile and preserves a week that already contains requests. A feasible initial timetable is saved and confirmed, and an importable copy is written to `datasets/realistic-hospital-week.json`.
-
-To try it in the app, select **LOCAL**, enter hospital **HOSPITAL-ATLAS**, select **14 December 2026**, and press **Charger**. The dashboard should show 150 requests, 120 patients, 12 doctors / 8 rooms, and confirmed daily counts **28 / 34 / 26 / 32 / 30**. In the calendar, filter by one doctor or room to inspect individual appointments.
-
-For a hands-on test: run an algorithm, save its candidate, drag an unlocked appointment onto an occupied slot and observe the conflict, then try confirming it. Confirmation should be rejected while the existing confirmed timetable remains intact. Reload a saved feasible version to restore the editor. Locks prevent dragging and remain fixed during subsequent runs.
-
-The maintained local acceptance runner exercises the same realistic week on a disposable PostgreSQL database. It checks candidate/confirmation behavior, six non-exact algorithms from a shared feasible warm start, the SA/GA race, locks, manual edits, doctor absence, urgent arrival, saved histories and a 20-seed experiment. It requires the local role to create databases; it leaves the populated hospital unchanged. After building, run:
-
-```sh
-java -Xmx1g -cp 'scheduler-app/target/test-classes:scheduler-app/target/classes:scheduler-app/target/jpackage-input/*' \
-  com.hospitalscheduler.service.RealisticDatabaseAcceptance
-```
-
-## Checks and evidence
-
-```sh
+```bash
 sh mvnw -B -Pquality clean verify
-sh mvnw -B -pl scheduler-persistence -am -Ppersistence-it clean verify
+# Docker must be running for PostgreSQL integration tests:
+sh mvnw -B -pl scheduler-persistence -am -Ppersistence-it verify
+python3 -m unittest discover -s scripts/tests
 ```
 
-The persistence profile uses real PostgreSQL via Testcontainers and requires Docker. To use a disposable native server instead, select the four JDBC suites and supply its URL:
+On Windows, replace `sh mvnw` with `.\mvnw.cmd` and use `python` if `python3` is unavailable. Tests and benchmarks generate reports under ignored build/output directories; CI keeps them as artifacts.
 
-```sh
-sh mvnw -B -pl scheduler-persistence -am -Ppersistence-it \
-  -Dit.test=HospitalRepositoryJdbcIT,ScheduleRepositoryJdbcIT,ConfirmationConstraintsIT,ExperimentRepositoryJdbcIT \
-  -Dscheduler.test.jdbc.url=jdbc:postgresql://127.0.0.1:55441/postgres \
-  -Dscheduler.test.jdbc.user=scheduler_test verify
-```
-
-`reports/validation/` contains 500 measured comparisons, statistics and plots. The included quick comparison uses 100 ms per run; demanding instances may remain infeasible within that short budget. It records those violations rather than hiding them. `reports/benchmarks/` contains three feasible reference runs and convergence plots per algorithm.
-
-CI runs build/tests, quality, mandatory JDBC and Testcontainers checks, and parallel per-algorithm reproducibility / benchmarks. Version tags (`v1.0.0`) build Linux and Windows installers; `main` publishes a `latest` prerelease. Set `GH_TOKEN` with repository **Contents: write** permission in the restricted `hospital-scheduler-releases` CircleCI context. See [delivery setup and recovery](docs/ci-cd.md). No stable release exists yet: CI initially uses the committed greedy starting-score bootstrap, then compares against `benchmark-results.csv` from the previous stable release. Windows and hosted CI must execute on their own runners; local Linux checks do not certify Windows.
-
-CI executor and filter syntax follows the [CircleCI Windows documentation](https://circleci.com/docs/guides/execution-managed/using-windows/) and [configuration reference](https://circleci.com/docs/reference/configuration-reference/).
+- [Database, Branch and Bound, and Tabu Search report](docs/database-report.md)
+- [Experiments guide](docs/experiments.md)
+- [Database schema](scheduler-persistence/docs/database-schema.md)
+- [CI and release configuration](docs/ci-cd.md)

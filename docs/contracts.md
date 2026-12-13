@@ -407,7 +407,7 @@ From the repository root on Windows:
 Run using Java 17. The `-o` flag enables offline Maven execution and requires dependencies to be available in the local cache. A successful build verifies the compiled modules and their current tests. It does not establish correctness of unimplemented algorithms or end-to-end hospital scheduling.
 
 PostgreSQL migrations, database setup and the four-PC verification checklist are
-documented in the [persistence module](../scheduler-persistence/README.md).
+documented in the [database setup](../README.md#local-database).
 
 ## 9. Persistence integration
 
@@ -431,7 +431,7 @@ Optimizer code continues to consume `OptimizationProblem`, `Schedule` and
 history entry, optimizer status, execution metadata and diagnostics directly. Legacy scalar scores remain available without automatic
 conversion into unknown hard/soft values.
 
-See [repository usage and mapping rules](../scheduler-persistence/docs/database-setup.md#shared-core-integration).
+See [repository usage and mapping rules](../README.md#local-database).
 
 `HospitalRepository` exposes explicit deletion methods for editable hospital
 entities. Scoped resources require hospital code plus entity code; shared patients
