@@ -100,6 +100,23 @@ Packaging scripts run tests and quality checks before creating the installer. Mo
 
 Platform packaging details: [JDK 17 jpackage](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html), [JavaFX Maven setup](https://openjfx.io/openjfx-docs/).
 
+## Publish a release
+
+CircleCI runs the tests, quality checks, PostgreSQL integration suites and seven algorithm benchmarks. Successful `main` builds produce Windows MSI and Ubuntu DEB installers and publish a `latest` prerelease. A `vMAJOR.MINOR.PATCH` tag on a commit merged into `main` publishes a versioned release. macOS packages are built separately on a Mac.
+
+Before publishing, the repository owner must configure a repository-scoped GitHub token with **Contents: Read and write** as **`GH_TOKEN`** in the CircleCI context **`hospital-scheduler-releases`**. Limit context access to trusted release operators and this project. Without that token, application checks and packaging can pass while publishing fails.
+
+After merging into `main` and passing CI, create a new version tag, for example:
+
+```bash
+git switch main
+git pull --ff-only origin main
+git tag -a v1.0.0 -m "Hospital Scheduler 1.0.0"
+git push origin v1.0.0
+```
+
+Choose an unused version. CI attaches installers, the sample dataset, installation instructions, measured benchmark results and checksums to GitHub Releases. If publication fails, inspect the `publish-release` job, correct the configuration and rerun the failed job. Never commit tokens or installer binaries.
+
 ## Verify and project documents
 
 ```bash
@@ -113,5 +130,3 @@ On Windows, replace `sh mvnw` with `.\mvnw.cmd` and use `python` if `python3` is
 
 - [Database, Branch and Bound, and Tabu Search report](docs/database-report.md)
 - [Experiments guide](docs/experiments.md)
-- [Database schema](scheduler-persistence/docs/database-schema.md)
-- [CI and release configuration](docs/ci-cd.md)
