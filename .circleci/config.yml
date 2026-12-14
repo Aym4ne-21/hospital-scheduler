@@ -1,0 +1,442 @@
+version: 2.1
+executors:
+  java17:
+    docker:
+    - image: cimg/openjdk:17.0
+commands:
+  restore-maven:
+    parameters:
+      scope:
+        type: string
+    steps:
+    - run:
+        name: Calculate Maven cache inputs
+        shell: /bin/bash -eo pipefail
+        command: "export LC_ALL=C\nsha256sum pom.xml scheduler-*/pom.xml \\\n  .mvn/wrapper/maven-wrapper.properties mvnw\
+          \ mvnw.cmd \\\n  > /tmp/maven-cache-inputs\n"
+    - restore_cache:
+        keys:
+        - v3-maven-<< parameters.scope >>-{{ arch }}-{{ checksum "/tmp/maven-cache-inputs" }}
+  save-maven:
+    parameters:
+      scope:
+        type: string
+    steps:
+    - save_cache:
+        key: v3-maven-<< parameters.scope >>-{{ arch }}-{{ checksum "/tmp/maven-cache-inputs" }}
+        paths:
+        - ~/.m2/repository
+        - ~/.m2/wrapper/dists
+  collect-reports:
+    steps:
+    - run:
+        name: Collect test and quality reports
+        when: always
+        shell: /bin/bash -eo pipefail
+        command: "mkdir -p /tmp/test-results /tmp/ci-artifacts\nfind . -type f \\\n  \\( -path '*/target/surefire-reports/TEST-*.xml'\
+          \ \\\n     -o -path '*/target/failsafe-reports/TEST-*.xml' \\) \\\n  -exec cp --parents -t /tmp/test-results {}\
+          \ +\nfind . -type f -path '*/target/pmd.xml' \\\n  -exec cp --parents -t /tmp/ci-artifacts {} +\n"
+    - store_test_results:
+        path: /tmp/test-results
+    - store_artifacts:
+        path: /tmp/test-results
+        destination: junit-xml
+    - store_artifacts:
+        path: /tmp/ci-artifacts
+        destination: diagnostics
+  require-persistence-profile:
+    steps:
+    - run:
+        name: Require integrated persistence profile and compatible image
+        command: "python3 - \\<<'PY'\nimport os\nimport xml.etree.ElementTree as ET\n\nns = {\"m\": \"http://maven.apache.org/POM/4.0.0\"\
+          }\nroot = ET.parse(\"scheduler-persistence/pom.xml\").getroot()\nprofile = next((p for p in root.findall(\"m:profiles/m:profile\"\
+          , ns)\n                if p.findtext(\"m:id\", namespaces=ns) == \"persistence-it\"), None)\nif profile is None:\n\
+          \    raise SystemExit(\"Required persistence-it profile is missing; integration is blocked.\")\nimage = profile.findtext(\"\
+          m:properties/m:postgres.image\", namespaces=ns)\nif image != os.environ[\"CI_POSTGRES_IMAGE\"]:\n    raise SystemExit(\"\
+          PostgreSQL image differs from CI; revalidate the integrated profile.\")\nplugin = next((p for p in profile.findall(\"\
+          m:build/m:plugins/m:plugin\", ns)\n               if p.findtext(\"m:artifactId\", namespaces=ns) == \"maven-failsafe-plugin\"\
+          ), None)\ngoals = set() if plugin is None else {g.text for g in plugin.findall(\n    \"m:executions/m:execution/m:goals/m:goal\"\
+          , ns)}\nif not {\"integration-test\", \"verify\"}.issubset(goals):\n    raise SystemExit(\"persistence-it must bind\
+          \ both Failsafe integration-test and verify.\")\nprint(\"Persistence profile, Failsafe lifecycle and PostgreSQL\
+          \ image verified.\")\nPY\n"
+  verify-persistence-reports:
+    parameters:
+      mode:
+        type: enum
+        enum:
+        - jdbc
+        - testcontainers
+    steps:
+    - run:
+        name: Require every expected integration suite to pass without skips
+        command: "python3 - \\<<'PY'\nfrom pathlib import Path\nimport xml.etree.ElementTree as ET\n\nexpected = {\"HospitalRepositoryJdbcIT\"\
+          , \"ScheduleRepositoryJdbcIT\", \"ConfirmationConstraintsIT\", \"ExperimentRepositoryJdbcIT\"}\nif \"<< parameters.mode\
+          \ >>\" == \"testcontainers\":\n    expected.add(\"MigrationIT\")\nexpected = {\"com.hospitalscheduler.persistence.\"\
+          \ + name for name in expected}\nreports = sorted(Path(\"scheduler-persistence/target/failsafe-reports\").glob(\"\
+          TEST-*.xml\"))\nseen = set()\nfor report in reports:\n    root = ET.parse(report).getroot()\n    name = root.get(\"\
+          name\")\n    if root.tag != \"testsuite\" or not name or name in seen:\n        raise SystemExit(f\"Invalid or duplicate\
+          \ suite in {report}\")\n    seen.add(name)\n    counts = {}\n    for key in (\"tests\", \"failures\", \"errors\"\
+          , \"skipped\"):\n        value = root.get(key, \"\")\n        if not value.isdecimal():\n            raise SystemExit(f\"\
+          Invalid {key} count in {report}\")\n        counts[key] = int(value)\n    cases = root.findall(\"testcase\")\n \
+          \   if counts[\"tests\"] <= 0 or len(cases) != counts[\"tests\"]:\n        raise SystemExit(f\"No tests or inconsistent\
+          \ testcase count in {report}\")\n    if any(counts[key] for key in (\"failures\", \"errors\", \"skipped\")):\n \
+          \       raise SystemExit(f\"Failed, errored or skipped tests in {report}: {counts}\")\n    if any(root.findall(\"\
+          .//\" + outcome) for outcome in (\"failure\", \"error\", \"skipped\")):\n        raise SystemExit(f\"Unsuccessful\
+          \ testcase outcome in {report}\")\n    print(f\"{name}: {counts['tests']} tests, zero failures/errors/skips\")\n\
+          if expected - seen:\n    raise SystemExit(\"Missing expected integration suites: \" + \", \".join(sorted(expected\
+          \ - seen)))\nPY\n"
+jobs:
+  build-and-test:
+    parameters:
+      integration:
+        type: boolean
+        default: false
+      cache-scope:
+        type: string
+        default: linux-docker-java17-unit
+    docker:
+    - image: cimg/openjdk:17.0
+    - image: postgres:18.7-bookworm
+      environment:
+        POSTGRES_DB: scheduler_ci
+        POSTGRES_USER: scheduler_ci
+        POSTGRES_PASSWORD: ci_disposable_only
+    environment:
+      CI_POSTGRES_IMAGE: postgres:18.7-bookworm
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: scheduler_ci
+      PGUSER: scheduler_ci
+      PGPASSWORD: ci_disposable_only
+      PGCONNECT_TIMEOUT: '2'
+    steps:
+    - checkout
+    - restore-maven:
+        scope: << parameters.cache-scope >>
+    - run:
+        name: Display Java and Wrapper Maven versions
+        command: 'java -version
+
+          sh ./mvnw --version
+
+          '
+    - run:
+        name: Prepare PostgreSQL client and XML validation tools
+        command: 'sudo apt-get update
+
+          sudo apt-get install -y --no-install-recommends postgresql-client python3
+
+          '
+    - run:
+        name: Test delivery safety without credentials or network writes
+        command: python3 -m unittest discover -s scripts/tests -v
+    - run:
+        name: Verify bounded PostgreSQL readiness and authenticated SQL connection
+        shell: /bin/bash -eo pipefail
+        command: "set -eo pipefail\nmkdir -p /tmp/ci-artifacts\ntimeout 90s bash -eo pipefail -c '\n  until pg_isready -q;\
+          \ do\n    sleep 2\n  done\n  psql -X --no-password -v ON_ERROR_STOP=1 \\\n    -c \"SELECT version(), current_user,\
+          \ current_database();\"\n' | tee /tmp/ci-artifacts/postgres-connection.txt\n"
+    - unless:
+        condition: << parameters.integration >>
+        steps:
+        - run:
+            name: Clean reactor build and unit tests alongside PostgreSQL
+            command: sh ./mvnw --batch-mode --no-transfer-progress clean verify
+    - when:
+        condition: << parameters.integration >>
+        steps:
+        - require-persistence-profile
+        - run:
+            name: Run external PostgreSQL JDBC integration suites
+            command: "sh ./mvnw --batch-mode --no-transfer-progress \\\n  -pl scheduler-persistence -am -Ppersistence-it \\\
+              \n  -Dit.test=HospitalRepositoryJdbcIT,ScheduleRepositoryJdbcIT,ConfirmationConstraintsIT,ExperimentRepositoryJdbcIT\
+              \ \\\n  -Dpostgres.image=\"$CI_POSTGRES_IMAGE\" \\\n  -Dscheduler.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/scheduler_ci\
+              \ \\\n  -Dscheduler.test.jdbc.user=\"$PGUSER\" \\\n  -Dscheduler.test.jdbc.password=\"$PGPASSWORD\" \\\n  clean\
+              \ verify\n"
+        - verify-persistence-reports:
+            mode: jdbc
+    - save-maven:
+        scope: << parameters.cache-scope >>
+    - collect-reports
+  quality:
+    executor: java17
+    steps:
+    - checkout
+    - restore-maven:
+        scope: linux-docker-java17-quality
+    - run:
+        name: Display Java and Wrapper Maven versions
+        command: 'java -version
+
+          sh ./mvnw --version
+
+          '
+    - run:
+        name: Check production Java correctness rules
+        command: sh ./mvnw --batch-mode --no-transfer-progress -Pquality -DskipTests clean verify
+    - save-maven:
+        scope: linux-docker-java17-quality
+    - collect-reports
+  testcontainers-integration:
+    machine:
+      image: ubuntu-2404:2026.11.1
+    resource_class: medium
+    environment:
+      CI_POSTGRES_IMAGE: postgres:18.7-bookworm
+    steps:
+    - checkout
+    - run:
+        name: Prepare Java 17 and verify Docker
+        command: "sudo apt-get update\nsudo apt-get install -y --no-install-recommends openjdk-17-jdk-headless python3\nprintf\
+          \ '%s\\n' \\\n  'export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64' \\\n  'export PATH=\"$JAVA_HOME/bin:$PATH\"\
+          ' >> \"$BASH_ENV\"\n/usr/lib/jvm/java-17-openjdk-amd64/bin/java -version\ndocker version\ndocker info\n"
+    - restore-maven:
+        scope: linux-ubuntu2404-java17-testcontainers
+    - run:
+        name: Display Wrapper Maven version
+        command: sh ./mvnw --version
+    - require-persistence-profile
+    - run:
+        name: Run full persistence profile with genuine Testcontainers
+        command: "sh ./mvnw --batch-mode --no-transfer-progress \\\n  -pl scheduler-persistence -am -Ppersistence-it \\\n\
+          \  -Dpostgres.image=\"$CI_POSTGRES_IMAGE\" clean verify\n"
+    - verify-persistence-reports:
+        mode: testcontainers
+    - save-maven:
+        scope: linux-ubuntu2404-java17-testcontainers
+    - collect-reports
+  benchmark:
+    parameters:
+      algorithm:
+        type: string
+    executor: java17
+    steps:
+    - checkout
+    - restore-maven:
+        scope: linux-benchmark
+    - run:
+        name: Prepare benchmark runtime and plotting
+        command: 'sudo apt-get update
+
+          sudo apt-get install -y --no-install-recommends python3-venv
+
+          sh ./mvnw --batch-mode --no-transfer-progress -DskipTests -Pjpackage-input package
+
+          python3 -m venv /tmp/plots
+
+          /tmp/plots/bin/pip install matplotlib
+
+          '
+    - run:
+        name: Compare against the previous release and check reproducibility
+        command: "mkdir -p /tmp/benchmarks/<< parameters.algorithm >>\npython3 scripts/fetch-benchmark-baseline.py /tmp/previous-benchmark.csv\n\
+          java -Xmx768m -cp 'scheduler-app/target/classes:scheduler-app/target/jpackage-input/*' \\\n  com.hospitalscheduler.tools.ValidationCli\
+          \ benchmark << parameters.algorithm >> \\\n  /tmp/benchmarks/<< parameters.algorithm >> /tmp/previous-benchmark.csv\n\
+          /tmp/plots/bin/python scripts/plot-results.py /tmp/benchmarks/<< parameters.algorithm >>\n"
+    - save-maven:
+        scope: linux-benchmark
+    - store_artifacts:
+        path: /tmp/benchmarks
+        destination: optimisation-benchmarks
+    - persist_to_workspace:
+        root: /tmp/benchmarks
+        paths:
+        - << parameters.algorithm >>
+  package-linux:
+    executor: java17
+    steps:
+    - checkout
+    - restore-maven:
+        scope: linux-package
+    - run:
+        name: Install Linux packaging tools
+        command: sudo apt-get update && sudo apt-get install -y fakeroot libgtk-3-0
+    - run:
+        name: Build bundled Java Linux installer
+        command: 'release_version="${CIRCLE_TAG#v}"
+
+          release_version="${release_version:-1.0.0}"
+
+          bash scheduler-app/packaging/build-linux-installer.sh deb "$release_version"
+
+          mkdir -p release/linux
+
+          cp scheduler-app/target/dist/linux/deb/*.deb release/linux/
+
+          '
+    - store_artifacts:
+        path: release/linux
+        destination: linux-installer
+    - persist_to_workspace:
+        root: release
+        paths:
+        - linux
+  package-windows:
+    resource_class: windows.medium
+    machine:
+      image: windows-server-2022-gui:current
+      shell: powershell.exe -ExecutionPolicy Bypass
+    steps:
+    - checkout
+    - run:
+        name: Prepare Java 17 and WiX
+        command: '$ErrorActionPreference = "Stop"
+
+          choco install temurin17 --no-progress -y
+
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install Java 17" }
+
+          choco install wixtoolset --version=3.14.1 --no-progress -y
+
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install Java and WiX" }
+
+          $jdk = Get-ChildItem ''C:\Program Files\Eclipse Adoptium'' -Directory -Filter ''jdk-17*'' | Select-Object -First
+          1
+
+          if (-not $jdk) { throw "Java 17 installation missing" }
+
+          $env:JAVA_HOME = $jdk.FullName
+
+          $wix = Get-ChildItem ''C:\Program Files (x86)'' -Directory -Filter ''WiX Toolset v3.14*'' | Select-Object -First 1
+
+          if (-not $wix) { throw "WiX Toolset installation missing" }
+
+          $env:PATH = "$env:JAVA_HOME\bin;$($wix.FullName)\bin;$env:PATH"
+
+          $version = if ($env:CIRCLE_TAG) { $env:CIRCLE_TAG.TrimStart(''v'') } else { ''1.0.0'' }
+
+          & .\scheduler-app\packaging\build-windows-installer.ps1 -Type msi -AppVersion $version
+
+          if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed" }
+
+          New-Item -ItemType Directory release\windows -Force
+
+          Copy-Item scheduler-app\target\dist\windows\*.msi release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\*.sha256 release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\INSTALLATION.md release\windows\
+
+          Copy-Item scheduler-app\target\dist\windows\demo-6.json release\windows\
+
+          '
+    - store_artifacts:
+        path: release/windows
+        destination: windows-installer
+    - persist_to_workspace:
+        root: release
+        paths:
+        - windows
+  publish-release:
+    executor: java17
+    steps:
+    - checkout
+    - attach_workspace:
+        at: /tmp/release-workspace
+    - run:
+        name: Collect installers and benchmark evidence
+        command: "mkdir -p /tmp/installers /tmp/benchmarks\ncp -R /tmp/release-workspace/linux /tmp/release-workspace/windows\
+          \ /tmp/installers/\nfor id in greedy.v1 bb.v1 hc.v1 sa.v1 tabu.v1 ga.v1 memetic.v1; do\n  cp -R \"/tmp/release-workspace/$id\"\
+          \ /tmp/benchmarks/\ndone\npython3 scripts/publish-release.py\n"
+workflows:
+  continuous-integration:
+    jobs:
+    - build-and-test:
+        filters: &id001
+          tags:
+            ignore: /.*/
+    - build-and-test:
+        name: postgres-jdbc-integration
+        integration: true
+        cache-scope: linux-docker-java17-persistence
+        filters: *id001
+    - testcontainers-integration:
+        requires:
+        - postgres-jdbc-integration
+        filters: *id001
+    - quality:
+        requires:
+        - build-and-test
+        filters: *id001
+    - benchmark:
+        matrix:
+          alias: all-benchmarks
+          parameters:
+            algorithm: &id004
+            - greedy.v1
+            - bb.v1
+            - hc.v1
+            - sa.v1
+            - tabu.v1
+            - ga.v1
+            - memetic.v1
+        requires:
+        - quality
+        - postgres-jdbc-integration
+        filters: *id001
+    - package-linux:
+        requires:
+        - all-benchmarks
+        - testcontainers-integration
+        filters: &id002
+          branches:
+            only: main
+    - package-windows:
+        requires:
+        - all-benchmarks
+        - testcontainers-integration
+        filters: *id002
+    - publish-release:
+        context: hospital-scheduler-releases
+        serial-group: << pipeline.project.slug >>/hospital-scheduler-releases
+        requires:
+        - package-linux
+        - package-windows
+        filters: *id002
+  tag-release:
+    jobs:
+    - build-and-test:
+        filters: &id003
+          branches:
+            ignore: /.*/
+          tags:
+            only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+    - build-and-test:
+        name: postgres-jdbc-integration
+        integration: true
+        cache-scope: linux-docker-java17-persistence
+        filters: *id003
+    - testcontainers-integration:
+        requires:
+        - postgres-jdbc-integration
+        filters: *id003
+    - quality:
+        requires:
+        - build-and-test
+        filters: *id003
+    - benchmark:
+        matrix:
+          alias: all-benchmarks
+          parameters:
+            algorithm: *id004
+        requires:
+        - quality
+        - postgres-jdbc-integration
+        filters: *id003
+    - package-linux:
+        requires:
+        - all-benchmarks
+        - testcontainers-integration
+        filters: *id003
+    - package-windows:
+        requires:
+        - all-benchmarks
+        - testcontainers-integration
+        filters: *id003
+    - publish-release:
+        context: hospital-scheduler-releases
+        serial-group: << pipeline.project.slug >>/hospital-scheduler-releases
+        requires:
+        - package-linux
+        - package-windows
+        filters: *id003
