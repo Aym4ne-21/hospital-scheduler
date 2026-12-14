@@ -1,3 +1,6 @@
+# Demo Video 
+https://github.com/user-attachments/assets/45ed0f23-488c-4622-98ec-828e55d5d0aa
+
 # Hospital Scheduler
 
 A Java 17 / JavaFX desktop app for planning hospital outpatient appointments. Manage doctors, rooms, patients and requests; generate and compare schedules with seven optimization algorithms; adjust the timetable and save confirmed appointments in PostgreSQL.
